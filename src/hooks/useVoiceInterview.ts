@@ -260,25 +260,12 @@ export function useVoiceInterview({
   const isListeningRef = useRef<boolean>(false);
   const isAuraSpeakingRef = useRef<boolean>(false);
   const speakSessionIdRef = useRef<number>(0);
-  const keepAliveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const restartTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
   const latestInterimRef = useRef<string>("");
   const onSpeechResultRef = useRef(onSpeechResult);
   onSpeechResultRef.current = onSpeechResult;
-
-  // Web Audio API mic analyzer refs (real audio metering + barge-in)
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const meterRafRef = useRef<number | null>(null);
-  const bargeInCounterRef = useRef<number>(0);
-
-  const stopKeepAlive = useCallback(() => {
-    if (keepAliveTimerRef.current) {
-      clearInterval(keepAliveTimerRef.current);
-      keepAliveTimerRef.current = null;
-    }
-  }, []);
 
   const flushAccumulatedSpeech = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -296,81 +283,6 @@ export function useVoiceInterview({
       onSpeechResultRef.current(text);
     }
   }, []);
-
-  const stopMicMeter = useCallback(() => {
-    if (meterRafRef.current) {
-      cancelAnimationFrame(meterRafRef.current);
-      meterRafRef.current = null;
-    }
-    if (micStreamRef.current) {
-      micStreamRef.current.getTracks().forEach((t) => t.stop());
-      micStreamRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-  }, []);
-
-  const startMicMeter = useCallback(async () => {
-    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
-    if (micStreamRef.current) return;
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      micStreamRef.current = stream;
-
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      audioCtxRef.current = ctx;
-
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      const tick = () => {
-        if (!isListeningRef.current) return;
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length;
-        const normalized = Math.min(100, Math.round((avg / 75) * 100));
-
-        if (!isAuraSpeakingRef.current) {
-          setAudioLevel(normalized);
-        } else if (normalized > 58) {
-          bargeInCounterRef.current += 1;
-          if (bargeInCounterRef.current >= 8) {
-            bargeInCounterRef.current = 0;
-            speakSessionIdRef.current += 1;
-            stopKeepAlive();
-            synthRef.current?.cancel();
-            isAuraSpeakingRef.current = false;
-            setIsSpeaking(false);
-            if (recognitionRef.current && isListeningRef.current) {
-              try {
-                recognitionRef.current.start();
-              } catch {}
-            }
-          }
-        } else {
-          bargeInCounterRef.current = Math.max(0, bargeInCounterRef.current - 1);
-        }
-
-        meterRafRef.current = requestAnimationFrame(tick);
-      };
-
-      meterRafRef.current = requestAnimationFrame(tick);
-    } catch {
-      // Permission declined or unavailable
-    }
-  }, [stopKeepAlive]);
 
   // Re-pick ideal voice automatically when persona voiceProfile changes
   useEffect(() => {
@@ -449,15 +361,13 @@ export function useVoiceInterview({
         .trim();
       setCurrentTranscript(livePreview);
 
-      if (!micStreamRef.current && livePreview) {
-        setAudioLevel(Math.min(95, Math.max(22, livePreview.length * 3)));
-      }
-
       if (livePreview) {
+        setAudioLevel(Math.min(92, Math.max(24, (livePreview.length % 40) + 30)));
+        // 2.4s silence debounce lets candidates think mid-sentence without getting cut off
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = setTimeout(() => {
           flushAccumulatedSpeech();
-        }, 1400);
+        }, 2400);
       }
     };
 
@@ -465,19 +375,21 @@ export function useVoiceInterview({
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         isListeningRef.current = false;
         setIsListening(false);
-        stopMicMeter();
       }
     };
 
     recognition.onend = () => {
-      if (accumulatedSpeechRef.current.trim() && !isAuraSpeakingRef.current) {
-        flushAccumulatedSpeech();
-      }
-
+      // Preserve accumulated speech across Chrome recognition cycles; let the 2.4s silence timer
+      // or manual Send handle committing the turn instead of interrupting mid-thought.
       if (isListeningRef.current && !isAuraSpeakingRef.current) {
-        try {
-          recognition.start();
-        } catch {}
+        if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = setTimeout(() => {
+          if (isListeningRef.current && !isAuraSpeakingRef.current && recognitionRef.current) {
+            try {
+              recognitionRef.current.start();
+            } catch {}
+          }
+        }, 120);
       }
     };
 
@@ -485,8 +397,7 @@ export function useVoiceInterview({
 
     return () => {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      stopKeepAlive();
-      stopMicMeter();
+      if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -494,7 +405,7 @@ export function useVoiceInterview({
       }
       synthRef.current?.cancel();
     };
-  }, [flushAccumulatedSpeech, stopMicMeter, stopKeepAlive]);
+  }, [flushAccumulatedSpeech]);
 
   const speak = useCallback(
     (
@@ -510,7 +421,6 @@ export function useVoiceInterview({
       const sessionId = ++speakSessionIdRef.current;
       isAuraSpeakingRef.current = true;
       setCurrentEmotion(emotion || "encouraging");
-      stopKeepAlive();
 
       if (recognitionRef.current) {
         try {
@@ -521,17 +431,8 @@ export function useVoiceInterview({
       const sentences = splitIntoSentences(text);
       const activeProfile = overrideProfile || voiceProfileRef.current;
 
-      // Chromium speechSynthesis keep-alive every 9s prevents silent playback stalls
-      keepAliveTimerRef.current = setInterval(() => {
-        if (synthRef.current?.speaking && !synthRef.current.paused) {
-          synthRef.current.pause();
-          synthRef.current.resume();
-        }
-      }, 9_000);
-
       const finishSpeaking = () => {
         if (sessionId !== speakSessionIdRef.current) return;
-        stopKeepAlive();
         setIsSpeaking(false);
         setAudioLevel(0);
         setTimeout(() => {
@@ -542,7 +443,7 @@ export function useVoiceInterview({
               recognitionRef.current.start();
             } catch {}
           }
-        }, 320);
+        }, 400);
       };
 
       const speakNextSentence = (idx: number) => {
@@ -630,42 +531,47 @@ export function useVoiceInterview({
         speakNextSentence(0);
       }
     },
-    [stopKeepAlive]
+    []
   );
 
   const stopSpeaking = useCallback(() => {
     speakSessionIdRef.current += 1;
-    stopKeepAlive();
     if (synthRef.current) {
       synthRef.current.cancel();
       setIsSpeaking(false);
       setAudioLevel(0);
       isAuraSpeakingRef.current = false;
       if (isListeningRef.current && recognitionRef.current) {
-        try {
-          recognitionRef.current.start();
-        } catch {}
+        setTimeout(() => {
+          if (isListeningRef.current && !isAuraSpeakingRef.current && recognitionRef.current) {
+            try {
+              recognitionRef.current.start();
+            } catch {}
+          }
+        }, 250);
       }
     }
-  }, [stopKeepAlive]);
+  }, []);
 
   const startListening = useCallback(() => {
     isListeningRef.current = true;
     setIsListening(true);
-    startMicMeter();
     if (!recognitionRef.current || isAuraSpeakingRef.current) return;
     try {
       recognitionRef.current.start();
     } catch {}
-  }, [startMicMeter]);
+  }, []);
 
   const stopListening = useCallback(() => {
     isListeningRef.current = false;
     setIsListening(false);
-    stopMicMeter();
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
+    }
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
     }
     accumulatedSpeechRef.current = "";
     latestInterimRef.current = "";
@@ -675,7 +581,7 @@ export function useVoiceInterview({
     try {
       recognitionRef.current.stop();
     } catch {}
-  }, [stopMicMeter]);
+  }, []);
 
   const toggleListening = useCallback(() => {
     if (isListeningRef.current) {
