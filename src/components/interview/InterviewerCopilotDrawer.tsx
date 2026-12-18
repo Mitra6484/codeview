@@ -583,7 +583,7 @@ export default function InterviewerCopilotDrawer({
 
       {/* FOOTER */}
       <div className="p-2.5 border-t border-white/5 text-center text-[10px] text-slate-500 bg-slate-950">
-        AI Co-Pilot running on: <span className="font-mono text-indigo-400">{copilotData?.modelUsed || "OpenRouter Free"}</span>
+        AI Co-Pilot running on: <span className="font-mono text-indigo-400">{copilotData?.modelUsed || "Gemini 3 Flash"}</span>
       </div>
     </div>
   );

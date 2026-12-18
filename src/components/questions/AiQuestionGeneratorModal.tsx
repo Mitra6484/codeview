@@ -211,7 +211,7 @@ export default function AiQuestionGeneratorModal({
 
         {/* MODAL FOOTER */}
         <div className="flex items-center justify-between pt-2 border-t border-white/10">
-          <span className="text-[10px] text-slate-500">Synthesized by Genesis Agent • OpenRouter Free Engine</span>
+          <span className="text-[10px] text-slate-500">Synthesized by Genesis Agent • Gemini 3 Engine</span>
           <div className="flex gap-2">
             <button
               onClick={onClose}

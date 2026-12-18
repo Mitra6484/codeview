@@ -1777,7 +1777,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
             </div>
 
             <div className="pt-3 border-t border-white/10 text-[10px] text-slate-500 font-mono text-center">
-              Atlas Agent • OpenRouter Multi-Model Engine
+              Atlas Agent • Gemini 3 Engine
             </div>
           </div>
         )}

@@ -92,7 +92,7 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
         verdict: res.verdict,
         overallScore: res.overallScore,
         payload: JSON.stringify(res),
-        modelUsed: res.modelUsed || "openrouter",
+        modelUsed: res.modelUsed || "gemini-3-flash-preview",
       }).catch(() => {});
       if (res.isDegraded) {
         toast("AI timed out — showing provisional calibrated baseline.", { icon: "⚠️" });

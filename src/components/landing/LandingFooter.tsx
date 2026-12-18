@@ -21,7 +21,7 @@ export default function LandingFooter() {
           <span>piston_sandbox</span>
           <span className="text-emerald-400 inline-flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span>openrouter_ready</span>
+            <span>gemini_3_ready</span>
           </span>
         </div>
       </div>

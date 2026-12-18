@@ -292,7 +292,7 @@ export default function IdePreviewMockup() {
 
               <div className="pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-zinc-500">
                 <span>multi_turn_history + code_diff + stdout_context</span>
-                <span className="text-zinc-300">OpenRouter 70B Free</span>
+                <span className="text-zinc-300">Gemini 3.1 Flash Lite</span>
               </div>
             </div>
           </div>

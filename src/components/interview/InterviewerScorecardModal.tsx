@@ -125,7 +125,7 @@ ${scorecard.candidateFeedbackLetter || "N/A"}`;
             verdict: scorecard.verdict,
             overallScore: scorecard.overallScore,
             payload: JSON.stringify(scorecard),
-            modelUsed: scorecard.modelUsed || "openrouter",
+            modelUsed: scorecard.modelUsed || "gemini-3-flash-preview",
           });
 
           await addComment({

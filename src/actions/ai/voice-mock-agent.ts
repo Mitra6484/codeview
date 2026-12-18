@@ -183,9 +183,9 @@ Respond as ${persona.name} in valid JSON.`;
         systemPrompt,
         messages: multiTurnMessages,
         temperature: 0.45,
-        maxTokens: 550,
-        timeoutMs: 4_500,
-        totalBudgetMs: 7_500,
+        maxTokens: 900,
+        timeoutMs: 5_000,
+        totalBudgetMs: 8_000,
       },
       VoiceTurnOutputSchema
     );
@@ -399,7 +399,7 @@ Evaluate rigorously in valid JSON now.`;
         feedback: runOk ? "Valid syntax on execution." : "Needs debugging and edge-case validation.",
       },
       keyStrengths: ["Submitted modified implementation for review."],
-      growthAreas: ["Re-run AI evaluation once OpenRouter connectivity stabilizes."],
+      growthAreas: ["Re-run AI evaluation once Gemini connectivity stabilizes."],
       auraFeedback:
         "Live AI grading could not complete within the timeout window, so a provisional baseline score was generated.",
       modelUsed: "calibrated-baseline",
