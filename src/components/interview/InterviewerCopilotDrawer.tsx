@@ -191,21 +191,21 @@ export default function InterviewerCopilotDrawer({
               <div className="p-2 rounded-xl bg-white/[0.03] border border-white/5">
                 <span className="text-[9px] text-slate-400 block font-sans">Time Complexity</span>
                 <span className="font-mono font-bold text-indigo-300 text-xs truncate">
-                  {copilotData?.detectedComplexity.time || "O(N)"}
+                  {copilotData?.detectedComplexity.time || "—"}
                 </span>
               </div>
 
               <div className="p-2 rounded-xl bg-white/[0.03] border border-white/5">
                 <span className="text-[9px] text-slate-400 block font-sans">Space Complexity</span>
                 <span className="font-mono font-bold text-violet-300 text-xs truncate">
-                  {copilotData?.detectedComplexity.space || "O(1)"}
+                  {copilotData?.detectedComplexity.space || "—"}
                 </span>
               </div>
 
               <div className="p-2 rounded-xl bg-white/[0.03] border border-white/5">
                 <span className="text-[9px] text-slate-400 block font-sans">Hygiene Score</span>
                 <span className="font-mono font-bold text-emerald-400 text-xs">
-                  {copilotData?.codeQualityScore ? `${copilotData.codeQualityScore}/100` : "88/100"}
+                  {copilotData?.codeQualityScore !== undefined ? `${copilotData.codeQualityScore}/100` : "Pending"}
                 </span>
               </div>
             </div>

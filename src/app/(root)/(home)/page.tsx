@@ -8,7 +8,6 @@ import { useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import { useRouter } from "next/navigation";
 import MeetingModal from "@/components/MeetingModal";
-import LoaderUI from "@/components/LoaderUI";
 import { Loader2Icon, Sparkles, Link2, Mic, Workflow, Calendar, ArrowRight } from "lucide-react";
 import MeetingCard from "@/components/MeetingCard";
 import { useUser, SignedIn, SignedOut } from "@clerk/nextjs";
@@ -17,7 +16,7 @@ import LandingPage from "@/components/landing/LandingPage";
 function DashboardView() {
   const router = useRouter();
   const { user } = useUser();
-  const { isInterviewer, isCandidate, isMounted, switchRole } = useUserRole();
+  const { isInterviewer, isMounted, switchRole } = useUserRole();
   const interviews = useQuery(api.interviews.getMyInterviews);
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState<"start" | "join">();
@@ -121,12 +120,13 @@ function DashboardView() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {/* Join Call Card */}
-            <div
+            <button
+              type="button"
               onClick={() => {
                 setModalType("join");
                 setShowModal(true);
               }}
-              className="glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-emerald-400/40 transition-all duration-300 group flex flex-col justify-between"
+              className="text-left glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-emerald-400/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 transition-all duration-300 group flex flex-col justify-between"
             >
               <div className="space-y-3">
                 <div className="w-12 h-12 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 group-hover:scale-110 transition-transform shadow-lg shadow-emerald-500/10">
@@ -141,16 +141,17 @@ function DashboardView() {
                   </p>
                 </div>
               </div>
-              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-emerald-400">
+              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-emerald-400 w-full">
                 <span>Enter Room</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
-            </div>
+            </button>
 
             {/* AI Mock Card (Aura) */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push("/mock-interview")}
-              className="glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-indigo-400/40 transition-all duration-300 group flex flex-col justify-between"
+              className="text-left glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-indigo-400/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-all duration-300 group flex flex-col justify-between"
             >
               <div className="space-y-3">
                 <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-400 group-hover:scale-110 transition-transform shadow-lg shadow-indigo-500/10">
@@ -170,16 +171,17 @@ function DashboardView() {
                   </p>
                 </div>
               </div>
-              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-indigo-400">
+              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-indigo-400 w-full">
                 <span>Start Practice</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
-            </div>
+            </button>
 
             {/* System Design Card (Atlas) */}
-            <div
+            <button
+              type="button"
               onClick={() => router.push("/system-design")}
-              className="glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-cyan-400/40 transition-all duration-300 group flex flex-col justify-between"
+              className="text-left glass-card p-6 rounded-2xl cursor-pointer border border-white/10 hover:border-cyan-400/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition-all duration-300 group flex flex-col justify-between"
             >
               <div className="space-y-3">
                 <div className="w-12 h-12 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400 group-hover:scale-110 transition-transform shadow-lg shadow-cyan-500/10">
@@ -199,11 +201,11 @@ function DashboardView() {
                   </p>
                 </div>
               </div>
-              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-cyan-400">
+              <div className="mt-5 pt-3 border-t border-white/5 flex items-center justify-between text-xs font-semibold text-cyan-400 w-full">
                 <span>Open Canvas</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
-            </div>
+            </button>
           </div>
         </div>
       )}

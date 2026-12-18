@@ -1,125 +1,152 @@
 "use server";
 
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
+import { z } from "zod";
+import { callAiStructured } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
 
-export interface SystemNode {
-  id: string;
-  type: string;
-  label: string;
-  technology?: string;
-}
+const SystemNodeSchema = z.object({
+  id: z.string().max(64),
+  type: z.string().max(64),
+  label: z.string().max(120),
+  technology: z.string().max(120).optional(),
+});
 
-export interface SystemEdge {
-  from: string;
-  to: string;
-  label?: string;
-  protocol?: string;
-}
+const SystemEdgeSchema = z.object({
+  from: z.string().max(64),
+  to: z.string().max(64),
+  label: z.string().max(120).optional(),
+  protocol: z.string().max(64).optional(),
+});
 
-export interface ArchitectureCriticInput {
-  scenarioTitle: string;
-  scenarioDescription: string;
-  qpsTarget: string;
-  nodes: SystemNode[];
-  edges: SystemEdge[];
-  candidateNotes?: string;
-}
+const ArchitectureCriticInputSchema = z.object({
+  scenarioTitle: z.string().max(300),
+  scenarioDescription: z.string().max(4_000),
+  qpsTarget: z.string().max(64),
+  nodes: z.array(SystemNodeSchema).max(60),
+  edges: z.array(SystemEdgeSchema).max(120),
+  candidateNotes: z.string().max(4_000).optional(),
+});
 
-export interface ArchitectureCriticResponse {
-  scalabilityScore: number; // 0 - 100
-  resilienceScore: number; // 0 - 100
-  executiveVerdict: "Production Ready" | "Acceptable Trade-offs" | "Critical Bottlenecks";
-  singlePointsOfFailure: string[];
-  bottlenecks: string[];
-  probingQuestions: Array<{
-    area: "CAP Theorem" | "Caching" | "Database Sharding" | "Fault Tolerance";
-    question: string;
-    expectedInsight: string;
-  }>;
-  recommendedImprovements: string[];
+export type SystemNode = z.infer<typeof SystemNodeSchema>;
+export type SystemEdge = z.infer<typeof SystemEdgeSchema>;
+export type ArchitectureCriticInput = z.infer<typeof ArchitectureCriticInputSchema>;
+
+const ArchitectureCriticOutputSchema = z.object({
+  scalabilityScore: z.number().min(0).max(100),
+  resilienceScore: z.number().min(0).max(100),
+  executiveVerdict: z.enum([
+    "Production Ready",
+    "Acceptable Trade-offs",
+    "Critical Bottlenecks",
+  ]),
+  singlePointsOfFailure: z.array(z.string()),
+  bottlenecks: z.array(z.string()),
+  probingQuestions: z.array(
+    z.object({
+      area: z.enum(["CAP Theorem", "Caching", "Database Sharding", "Fault Tolerance"]),
+      question: z.string(),
+      expectedInsight: z.string(),
+    })
+  ),
+  recommendedImprovements: z.array(z.string()),
+});
+
+export type ArchitectureCriticResponse = z.infer<
+  typeof ArchitectureCriticOutputSchema
+> & {
   modelUsed?: string;
-}
+  isDegraded?: boolean;
+};
 
 export async function evaluateSystemArchitecture(
-  input: ArchitectureCriticInput
+  rawInput: ArchitectureCriticInput
 ): Promise<ArchitectureCriticResponse> {
+  const input = ArchitectureCriticInputSchema.parse(rawInput);
+
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "architecture-critic", 15, 60_000);
+
     const systemPrompt = `
-You are Atlas, a Principal Distributed Systems & Cloud Infrastructure Architect conducting a Staff/Principal System Design interview review on Codeview.
+You are Atlas, a Principal Distributed Systems Architect conducting a Staff/Principal System Design review on Codeview.
 
-CALIBRATION & TOPOLOGY ACCURACY RULES:
-- If the architecture contains 2 or fewer nodes (e.g., just client and single database): scalabilityScore MUST be < 35, resilienceScore MUST be < 30, and executiveVerdict MUST be "Critical Bottlenecks".
-- If the target scale (${input.qpsTarget}) is high (>= 20k QPS) and the design lacks a Caching tier (Redis/Memcached) or Queue (Kafka/RabbitMQ), executiveVerdict MUST be "Critical Bottlenecks" (scalabilityScore < 55).
-- Only award "Production Ready" (scores >= 85) if the system demonstrates high availability: redundant load balancers, horizontally scaled app tiers, read/write database replication with failover, and decoupled asynchronous workers.
+CALIBRATION & TOPOLOGY RULES:
+- <= 2 nodes: scalabilityScore < 35, resilienceScore < 30, executiveVerdict MUST be "Critical Bottlenecks".
+- Target scale >= 20k QPS without caching or async queue tiers: executiveVerdict MUST be "Critical Bottlenecks" (scalabilityScore < 55).
+- "Production Ready" (>= 85) ONLY with redundant load balancing, horizontally scaled compute, DB replication/failover, and async decoupling.
 
-Analyze the proposed architecture topology (nodes, services, databases, caches, queues, and connection edges) against the target scale (${input.qpsTarget}).
+${ANTI_INJECTION_DIRECTIVE}
 
-Identify:
-1. Single Points of Failure (SPOF)
-2. Bottlenecks (e.g., synchronous calls to SQL DB at high QPS, missing read replicas)
-3. Cache invalidation or consistency issues
-4. Probing questions to test the candidate's depth
-
-Output STRICTLY as valid JSON matching this schema:
+Output STRICTLY valid JSON:
 {
   "scalabilityScore": number (0-100),
   "resilienceScore": number (0-100),
   "executiveVerdict": "Production Ready" | "Acceptable Trade-offs" | "Critical Bottlenecks",
-  "singlePointsOfFailure": [
-    "Description of SPOF"
-  ],
-  "bottlenecks": [
-    "Specific bottleneck and threshold"
-  ],
-  "probingQuestions": [
-    {
-      "area": "CAP Theorem" | "Caching" | "Database Sharding" | "Fault Tolerance",
-      "question": "Sharp question to ask the candidate",
-      "expectedInsight": "What answer demonstrates staff-level knowledge"
-    }
-  ],
-  "recommendedImprovements": [
-    "Actionable architectural enhancement"
-  ]
-}
-`;
+  "singlePointsOfFailure": ["string"],
+  "bottlenecks": ["string"],
+  "probingQuestions": [{ "area": "CAP Theorem" | "Caching" | "Database Sharding" | "Fault Tolerance", "question": "string", "expectedInsight": "string" }],
+  "recommendedImprovements": ["string"]
+}`;
 
-    const topologyDescription = `
-SCENARIO: ${input.scenarioTitle}
-TARGET TRAFFIC / QPS: ${input.qpsTarget}
-REQUIREMENTS:
-${input.scenarioDescription}
+    const nodesDesc = input.nodes
+      .map(
+        (n) =>
+          `- [${sanitizeInput(n.type, 32).toUpperCase()}] ${sanitizeInput(n.label, 80)} (ID: ${sanitizeInput(n.id, 32)}, Tech: ${sanitizeInput(n.technology || "Default", 60)})`
+      )
+      .join("\n");
 
-PROPOSED SYSTEM COMPONENTS:
-${input.nodes.map((n) => `- [${n.type.toUpperCase()}] ${n.label} (ID: ${n.id}, Tech: ${n.technology || "Default"})`).join("\n")}
+    const edgesDesc = input.edges
+      .map(
+        (e) =>
+          `- ${sanitizeInput(e.from, 32)} -> ${sanitizeInput(e.to, 32)} [${sanitizeInput(e.protocol || "HTTP/REST", 32)}${e.label ? ` - ${sanitizeInput(e.label, 60)}` : ""}]`
+      )
+      .join("\n");
 
-CONNECTION FLOWS:
-${input.edges.map((e) => `- ${e.from} ---> ${e.to} [${e.protocol || "HTTP/REST"}${e.label ? ` - ${e.label}` : ""}]`).join("\n")}
+    const prompt = `
+SCENARIO: ${sanitizeInput(input.scenarioTitle, 200)}
+${wrapUntrusted("qps_target", sanitizeInput(input.qpsTarget, 40))}
+${wrapUntrusted("requirements", sanitizeInput(input.scenarioDescription, 2000))}
+${wrapUntrusted("nodes", nodesDesc || "None")}
+${wrapUntrusted("edges", edgesDesc || "None")}
+${wrapUntrusted("candidate_notes", sanitizeInput(input.candidateNotes || "None provided.", 2500))}
 
-CANDIDATE NOTES:
-${input.candidateNotes || "None provided."}
-`;
+Audit this topology in valid JSON.`;
 
-    const aiRes = await callAi({
-      taskType: "EVALUATION",
-      systemPrompt,
-      prompt: topologyDescription,
-      temperature: 0.2,
-      jsonMode: true,
-    });
+    const { data, modelUsed } = await callAiStructured(
+      {
+        taskType: "EVALUATION",
+        systemPrompt,
+        prompt,
+        temperature: 0.2,
+        maxTokens: 1100,
+        timeoutMs: 13_000,
+      },
+      ArchitectureCriticOutputSchema
+    );
 
-    const jsonStr = extractCleanJson(aiRes.text);
-    const parsed = JSON.parse(jsonStr) as ArchitectureCriticResponse;
     return {
-      ...parsed,
-      modelUsed: aiRes.modelUsed,
+      ...data,
+      modelUsed,
+      isDegraded: false,
     };
-  } catch (error: any) {
-    console.warn("Atlas architecture fallback activated, computing calibrated topology metrics:", error);
-    const nodeCount = input.nodes?.length || 0;
-    const hasCache = input.nodes.some((n) => n.type.toLowerCase().includes("cache") || n.label.toLowerCase().includes("redis"));
-    const hasDb = input.nodes.some((n) => n.type.toLowerCase().includes("db") || n.type.toLowerCase().includes("database"));
-    const hasQueue = input.nodes.some((n) => n.type.toLowerCase().includes("queue") || n.label.toLowerCase().includes("kafka"));
+  } catch (error) {
+    console.warn("Atlas architecture degraded fallback:", error);
+    const nodeCount = input.nodes.length;
+    const hasCache = input.nodes.some(
+      (n) => n.type.toLowerCase().includes("cache") || n.label.toLowerCase().includes("redis")
+    );
+    const hasDb = input.nodes.some(
+      (n) => n.type.toLowerCase().includes("db") || n.type.toLowerCase().includes("database")
+    );
+    const hasQueue = input.nodes.some(
+      (n) => n.type.toLowerCase().includes("queue") || n.label.toLowerCase().includes("kafka")
+    );
 
     if (nodeCount <= 2) {
       return {
@@ -127,57 +154,49 @@ ${input.candidateNotes || "None provided."}
         resilienceScore: 25,
         executiveVerdict: "Critical Bottlenecks",
         singlePointsOfFailure: [
-          "Monolithic topology: single database instance without replication or failover.",
-          "Missing redundant application layer.",
+          "Single-node topology lacks redundancy, replication, and failover.",
         ],
         bottlenecks: [
-          "Target scale (" + input.qpsTarget + ") will instantly saturate connection pools and compute.",
+          `Target scale (${input.qpsTarget}) will saturate single-instance connection pools.`,
         ],
         probingQuestions: [
           {
             area: "Fault Tolerance",
-            question: "If your primary database crashes, what is the recovery time objective (RTO)?",
-            expectedInsight: "Primary-replica replication with automated failover via Patroni or AWS Aurora Multi-AZ.",
+            question: "If your primary database fails, what is your recovery time objective (RTO)?",
+            expectedInsight: "Primary-replica replication with automated failover.",
           },
         ],
         recommendedImprovements: [
-          "Introduce a reverse-proxy Load Balancer in front of stateless application instances.",
-          "Provision read replicas and an in-memory cache to absorb read spikes.",
+          "Add a Load Balancer + stateless compute tier and read replicas.",
         ],
         modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
     const isScaleReady = hasCache && hasDb && hasQueue;
-    const verdict = isScaleReady ? "Production Ready" : "Acceptable Trade-offs";
-
     return {
-      scalabilityScore: isScaleReady ? 88 : 68,
-      resilienceScore: isScaleReady ? 85 : 64,
-      executiveVerdict: verdict,
-      singlePointsOfFailure: isScaleReady
-        ? ["Verify multi-region failover for external API dependencies."]
-        : ["Primary SQL Database lacks automated multi-zone failover."],
-      bottlenecks: isScaleReady
-        ? ["Monitor write-heavy queue back-pressure during ingestion bursts."]
-        : ["Direct synchronous database writes will saturate under traffic spikes without queueing."],
+      scalabilityScore: isScaleReady ? 84 : 64,
+      resilienceScore: isScaleReady ? 82 : 60,
+      executiveVerdict: isScaleReady ? "Production Ready" : "Acceptable Trade-offs",
+      singlePointsOfFailure: ["Live AI review degraded; audit regional failover paths manually."],
+      bottlenecks: [
+        isScaleReady
+          ? "Watch consumer lag and hot partitions during traffic bursts."
+          : "Missing cache or async queue tier increases direct database pressure.",
+      ],
       probingQuestions: [
         {
           area: "Caching",
-          question: "How do you handle cache invalidation and thundering herd stampedes?",
-          expectedInsight: "Mutual exclusion locks, probabilistic early expiration (XFetch), or write-through caches.",
-        },
-        {
-          area: "Database Sharding",
-          question: "What partition key guarantees even data distribution without hot partitions?",
-          expectedInsight: "Consistent hashing with virtual nodes across tenant or customer ID hashes.",
+          question: "How do you mitigate cache stampedes on hot keys?",
+          expectedInsight: "Request coalescing / singleflight or probabilistic early expiration.",
         },
       ],
       recommendedImprovements: [
-        "Incorporate circuit breakers (e.g., resilience4j or Envoy) around downstream dependencies.",
-        "Ensure asynchronous dead-letter queues (DLQ) are configured for poison pill payloads.",
+        "Configure circuit breakers and dead-letter queues around downstream dependencies.",
       ],
       modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

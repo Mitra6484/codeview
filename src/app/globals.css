@@ -59,15 +59,33 @@
    APPLE LIQUID GLASSMORPHISM DESIGN SYSTEM
    ========================================================== */
 @layer components {
-  /* Ambient cosmic obsidian canvas background */
+  /* Ambient obsidian canvas background (overflow-x: clip preserves position: sticky) */
   .glass-canvas {
     position: relative;
-    overflow: hidden;
-    background: radial-gradient(circle at 50% -10%, rgba(99, 102, 241, 0.16) 0%, transparent 45%),
-                radial-gradient(circle at 85% 25%, rgba(139, 92, 246, 0.12) 0%, transparent 40%),
-                radial-gradient(circle at 15% 45%, rgba(6, 182, 212, 0.10) 0%, transparent 40%),
-                radial-gradient(circle at 75% 75%, rgba(16, 185, 129, 0.08) 0%, transparent 45%),
-                #05070f;
+    overflow-x: clip;
+    background: radial-gradient(circle at 50% -10%, rgba(99, 102, 241, 0.10) 0%, transparent 45%),
+                radial-gradient(circle at 85% 25%, rgba(16, 185, 129, 0.06) 0%, transparent 40%),
+                #09090b;
+  }
+
+  /* Precision hairline monospace grid for modern landing */
+  .mono-grid-bg {
+    background-color: #09090b;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .surface-card {
+    background: #0d0d11;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+  }
+
+  .surface-card:hover {
+    background: #111116;
+    border-color: rgba(255, 255, 255, 0.16);
   }
 
   /* Apple-Style Transparent Frosted Glass Surface */

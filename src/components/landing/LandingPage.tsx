@@ -8,18 +8,15 @@ import LandingFooter from "./LandingFooter";
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen glass-canvas flex flex-col justify-between selection:bg-indigo-500/30 selection:text-indigo-200">
-      {/* Floating Glass Navigation */}
+    <div className="min-h-screen mono-grid-bg text-zinc-100 flex flex-col justify-between selection:bg-emerald-500/25 selection:text-emerald-200">
       <LandingNavbar />
 
-      {/* Main Authentic Content Sections */}
-      <main className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col">
         <HeroSection />
         <AgentsShowcase />
         <AuthSection />
-      </main>
+      </div>
 
-      {/* Glassmorphic Footer */}
       <LandingFooter />
     </div>
   );

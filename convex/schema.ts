@@ -44,7 +44,8 @@ export default defineSchema({
     createdAt: v.string(),
   })
     .index("by_interview", ["interviewId"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_interview_user", ["interviewId", "userId"]),
 
   questions: defineTable({
     title: v.string(),
@@ -76,5 +77,28 @@ export default defineSchema({
     link: v.optional(v.string()),
     createdAt: v.number(),
     expiresAt: v.optional(v.number()),
+  })
+    .index("by_user", ["userId", "createdAt"])
+    .index("by_user_read", ["userId", "read"]),
+
+  scorecards: defineTable({
+    interviewId: v.id("interviews"),
+    createdBy: v.string(),
+    verdict: v.string(),
+    overallScore: v.number(),
+    payload: v.string(),
+    modelUsed: v.string(),
+    createdAt: v.number(),
+  }).index("by_interview", ["interviewId"]),
+
+  mockSessions: defineTable({
+    userId: v.string(),
+    personaId: v.string(),
+    questionTitle: v.string(),
+    language: v.string(),
+    overallScore: v.number(),
+    recommendation: v.string(),
+    payload: v.string(),
+    createdAt: v.number(),
   }).index("by_user", ["userId", "createdAt"]),
 })

@@ -71,7 +71,7 @@ export const useUserRole = () => {
   }, [user?.id, updateUserRole]);
 
   const activeRole: UserRole =
-    testRole || (userData?.role as UserRole) || "candidate";
+    (userData?.role as UserRole) || testRole || "candidate";
 
   const isLoading = isLoaded && !!user && userData === undefined && testRole === null;
 

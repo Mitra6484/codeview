@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
 import Editor from "@monaco-editor/react";
 import {
   Mic,
@@ -42,14 +44,28 @@ import type {
   VoiceTurnResponse,
   MockSessionEvaluationResponse,
 } from "@/actions/ai/voice-mock-agent";
-import { AURA_PERSONAS, AuraPersonaId } from "@/constants/personas";
+import { AURA_PERSONAS, AuraPersonaId, InterviewPhase } from "@/constants/personas";
 import { executeCode } from "@/actions/execute-code";
 import type { ExecuteCodeResult } from "@/actions/execute-code";
 import LoaderUI from "@/components/LoaderUI";
 import toast from "react-hot-toast";
 
+function computeCodeDiff(prevCode: string, nextCode: string): string | undefined {
+  if (!prevCode || prevCode === nextCode) return undefined;
+  const prevLines = prevCode.split("\n");
+  const nextLines = nextCode.split("\n");
+  const added = nextLines.filter((l) => !prevLines.includes(l)).slice(0, 12);
+  const removed = prevLines.filter((l) => !nextLines.includes(l)).slice(0, 6);
+  if (added.length === 0 && removed.length === 0) return undefined;
+  return [
+    ...removed.map((l) => `- ${l}`),
+    ...added.map((l) => `+ ${l}`),
+  ].join("\n");
+}
+
 export default function MockInterviewPage() {
   const router = useRouter();
+  const saveMockSession = useMutation(api.mockSessions.saveMockSession);
 
   // Selected Question & Language
   const [selectedQuestion, setSelectedQuestion] = useState(CODING_QUESTIONS[0]);
@@ -71,13 +87,22 @@ export default function MockInterviewPage() {
   const [isAiProcessing, setIsAiProcessing] = useState<boolean>(false);
   const [isEvaluatingScorecard, setIsEvaluatingScorecard] = useState<boolean>(false);
   const [sessionScorecard, setSessionScorecard] = useState<MockSessionEvaluationResponse | null>(null);
+  const [interviewPhase, setInterviewPhase] = useState<InterviewPhase>("approach");
+  const [hintsUsed, setHintsUsed] = useState<number>(0);
   const [aiState, setAiState] = useState<VoiceTurnResponse>({
     spokenResponse: "",
     thoughtSummary: "Ready to begin",
     emotion: "encouraging",
-    stage: "intro",
+    stage: "approach",
+    hintTierUsed: 0,
     detectedComplexity: { time: "Pending", space: "Pending" },
   });
+
+  const previousCodeRef = useRef<string>("");
+  const lastExecutionRef = useRef<ExecuteCodeResult | null>(null);
+  const queuedSpeechRef = useRef<string | null>(null);
+  const isAiProcessingRef = useRef<boolean>(false);
+  isAiProcessingRef.current = isAiProcessing;
 
   const [conversationHistory, setConversationHistory] = useState<
     Array<{ role: "user" | "model"; text: string; timestamp: string }>
@@ -91,6 +116,7 @@ export default function MockInterviewPage() {
   useEffect(() => {
     if (selectedQuestion?.starterCode?.[language]) {
       setCode(selectedQuestion.starterCode[language]);
+      previousCodeRef.current = selectedQuestion.starterCode[language];
     }
   }, [selectedQuestion, language]);
 
@@ -128,6 +154,7 @@ export default function MockInterviewPage() {
     commitCurrentSpeech,
     isSupported,
   } = useVoiceInterview({
+    voiceProfile: activePersona.voiceProfile,
     onSpeechResult: (spokenText) => {
       handleCandidateSpoke(spokenText);
     },
@@ -220,9 +247,16 @@ export default function MockInterviewPage() {
     handleCandidateSpoke(textToSend);
   };
 
-  // When candidate finishes speaking
-  const handleCandidateSpoke = async (spokenText: string) => {
-    if (!spokenText.trim() || isAiProcessing) return;
+  // When candidate finishes speaking (queues turn if AI is still responding so speech is never dropped)
+  const handleCandidateSpoke = async (
+    spokenText: string,
+    overrideExec?: ExecuteCodeResult | null
+  ) => {
+    if (!spokenText.trim()) return;
+    if (isAiProcessingRef.current) {
+      queuedSpeechRef.current = spokenText.trim();
+      return;
+    }
 
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const updatedHistory = [
@@ -231,19 +265,38 @@ export default function MockInterviewPage() {
     ];
     setConversationHistory(updatedHistory);
     setIsAiProcessing(true);
+    isAiProcessingRef.current = true;
+
+    const codeDiff = computeCodeDiff(previousCodeRef.current, code);
+    previousCodeRef.current = code;
+    const execForTurn = overrideExec !== undefined ? overrideExec : lastExecutionRef.current;
 
     try {
       const response = await processVoiceInterviewTurn({
         userSpeech: spokenText,
         code,
+        codeDiff,
         language,
         questionTitle: selectedQuestion.title,
         questionDescription: selectedQuestion.description,
         history: updatedHistory.map((h) => ({ role: h.role, text: h.text })),
         personaId: selectedPersonaId,
+        phase: interviewPhase,
+        hintsUsed,
+        lastExecutionOutput: execForTurn
+          ? {
+              success: execForTurn.success,
+              output: execForTurn.output,
+              error: execForTurn.error,
+            }
+          : null,
       });
 
       setAiState(response);
+      if (response.stage) setInterviewPhase(response.stage);
+      if (response.hintTierUsed && response.hintTierUsed > 0) {
+        setHintsUsed((h) => Math.min(3, h + 1));
+      }
 
       if (response.spokenResponse) {
         setConversationHistory((prev) => [
@@ -254,13 +307,19 @@ export default function MockInterviewPage() {
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           },
         ]);
-        // Speak with emotional modulation (pitch, rate, volume)
         speak(response.spokenResponse, response.emotion || "encouraging");
       }
     } catch (err) {
       console.error("AI turn error:", err);
+      toast.error("Aura had trouble processing that turn—please try again.");
     } finally {
       setIsAiProcessing(false);
+      isAiProcessingRef.current = false;
+      if (queuedSpeechRef.current) {
+        const queued = queuedSpeechRef.current;
+        queuedSpeechRef.current = null;
+        setTimeout(() => handleCandidateSpoke(queued), 100);
+      }
     }
   };
 
@@ -274,12 +333,13 @@ export default function MockInterviewPage() {
         input: customInput || undefined,
       });
       setExecutionResult(res);
+      lastExecutionRef.current = res;
 
-      // Notify the AI verbally about the run result
+      const outputPreview = res.output ? ` Output: ${res.output.slice(0, 120)}` : "";
       const runVerdict = res.success
-        ? "I just ran the code and it executed with no errors."
-        : `I ran the code but got an execution error: ${res.error || "failed"}`;
-      handleCandidateSpoke(runVerdict);
+        ? `I just ran the code and it passed without errors.${outputPreview}`
+        : `I ran the code and hit an error: ${res.error || "failed"}`;
+      handleCandidateSpoke(runVerdict, res);
     } catch (e: any) {
       setExecutionResult({
         success: false,
@@ -304,10 +364,20 @@ export default function MockInterviewPage() {
         conversationHistory: conversationHistory.map((h) => ({ role: h.role, text: h.text })),
         executionResult,
         sessionDurationSeconds: sessionTime,
+        hintsUsed,
       });
       setSessionScorecard(result);
+      saveMockSession({
+        personaId: selectedPersonaId,
+        questionTitle: selectedQuestion.title,
+        language,
+        overallScore: result.overallScore,
+        recommendation: result.verdict,
+        payload: JSON.stringify(result),
+      }).catch(() => {});
     } catch (e) {
       console.error("Scorecard evaluation failed:", e);
+      toast.error("Evaluation failed. Please retry.");
     } finally {
       setIsEvaluatingScorecard(false);
     }
@@ -898,7 +968,7 @@ export default function MockInterviewPage() {
                     >
                       <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
                         <span className="font-bold text-indigo-300">
-                          {item.role === "model" ? "Aura (AI Interviewer)" : "You (Candidate)"}
+                          {item.role === "model" ? `${activePersona.name} (${activePersona.title})` : "You (Candidate)"}
                         </span>
                         <span>{item.timestamp}</span>
                       </div>
@@ -942,7 +1012,14 @@ export default function MockInterviewPage() {
                   </div>
 
                   <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                    <span className="text-emerald-400 font-bold block mb-1">Current Phase: {aiState.stage}</span>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-emerald-400 font-bold">Phase: {aiState.stage}</span>
+                      {aiState.isDegraded && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          Offline Baseline
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-300">{aiState.thoughtSummary}</p>
                   </div>
 

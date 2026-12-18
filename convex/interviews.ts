@@ -1,15 +1,13 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { api } from "./_generated/api";
-import { Doc, Id } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
 
 export const getAllInterviews = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
 
-    const interviews = await ctx.db.query("interviews").collect();
-    return interviews;
+    return await ctx.db.query("interviews").collect();
   },
 });
 
@@ -18,23 +16,30 @@ export const getMyInterviews = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
 
-    // Get all interviews
-    const allInterviews = await ctx.db.query("interviews").collect();
+    const candidateInterviews = await ctx.db
+      .query("interviews")
+      .withIndex("by_candidate_id", (q) => q.eq("candidateId", identity.subject))
+      .collect();
 
-    // Filter interviews where user is either a candidate or interviewer
-    const myInterviews = allInterviews.filter(
+    const allInterviews = await ctx.db.query("interviews").collect();
+    const seen = new Set(candidateInterviews.map((i) => i._id));
+
+    const interviewerInterviews = allInterviews.filter(
       (interview) =>
-        interview.candidateId === identity.subject ||
-        interview.interviewerIds.some(id => id === identity.subject)
+        !seen.has(interview._id) &&
+        interview.interviewerIds.includes(identity.subject)
     );
 
-    return myInterviews;
+    return [...candidateInterviews, ...interviewerInterviews];
   },
 });
 
 export const getInterviewByStreamCallId = query({
   args: { streamCallId: v.string() },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+
     return await ctx.db
       .query("interviews")
       .withIndex("by_stream_call_id", (q) => q.eq("streamCallId", args.streamCallId))
@@ -62,15 +67,21 @@ export const createInterview = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
 
-    const interview = await ctx.db.insert("interviews", {
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .first();
+
+    if (user?.role !== "interviewer" && !args.interviewerIds.includes(identity.subject)) {
+      throw new Error("Only interviewers can create interviews");
+    }
+
+    return await ctx.db.insert("interviews", {
       ...args,
     });
-
-    return interview;
   },
 });
 
-// Add notification creation helper
 async function createInterviewNotification(
   ctx: any,
   userId: string,
@@ -79,16 +90,15 @@ async function createInterviewNotification(
   type: "interview_scheduled" | "interview_result" | "interview_reminder" | "system",
   link?: string
 ) {
-  await ctx.runMutation(api.notifications.createNotification, {
+  await ctx.runMutation(internal.notifications.createNotification, {
     userId,
     title,
     message,
     type,
     link,
-  })
+  });
 }
 
-// Update the scheduleInterview mutation
 export const scheduleInterview = mutation({
   args: {
     title: v.string(),
@@ -109,11 +119,18 @@ export const scheduleInterview = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
 
-    const interviewId = await ctx.db.insert("interviews", {
-      ...args,
-    });
+    const caller = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .first();
 
-    // Get candidate info
+    if (caller?.role !== "interviewer") {
+      throw new Error("Only interviewers can schedule interviews");
+    }
+
+    const title = args.title.trim();
+    if (!title) throw new Error("Interview title is required");
+
     const candidate = await ctx.db
       .query("users")
       .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.candidateId))
@@ -121,33 +138,37 @@ export const scheduleInterview = mutation({
 
     if (!candidate) throw new Error("Candidate not found");
 
-    // Create notification for candidate
+    const interviewId = await ctx.db.insert("interviews", {
+      ...args,
+      title,
+    });
+
+    // Notify candidate (Clerk ID matches NotificationBell query)
     await createInterviewNotification(
       ctx,
       args.candidateId,
       "Interview Scheduled",
-      `Your interview for ${args.title} has been scheduled for ${new Date(args.startTime).toLocaleString()}`,
+      `Your interview for ${title} has been scheduled for ${new Date(args.startTime).toLocaleString()}`,
       "interview_scheduled",
       `/interviews/${interviewId}`
-    )
+    );
 
-    // Create notifications for interviewers
+    // Notify interviewers (Clerk IDs)
     for (const interviewerId of args.interviewerIds) {
       await createInterviewNotification(
         ctx,
         interviewerId,
         "New Interview Assignment",
-        `You have been assigned to interview ${candidate.name} for ${args.title}`,
+        `You have been assigned to interview ${candidate.name} for ${title}`,
         "interview_scheduled",
         `/dashboard`
-      )
+      );
     }
 
     return interviewId;
   },
 });
 
-// Update the updateInterviewStatus mutation
 export const updateInterviewStatus = mutation({
   args: {
     id: v.id("interviews"),
@@ -168,74 +189,61 @@ export const updateInterviewStatus = mutation({
       throw new Error("Interview not found");
     }
 
-    // Verify the user is an interviewer for this interview
     const isInterviewer = interview.interviewerIds.includes(identity.subject);
     if (!isInterviewer) {
       throw new Error("Only interviewers can update interview status");
     }
 
-    // Update the status
+    // Preserve existing endTime when moving completed -> succeeded/failed
+    const nextEndTime =
+      args.status === "completed"
+        ? Date.now()
+        : args.status === "succeeded" || args.status === "failed"
+        ? interview.endTime ?? Date.now()
+        : interview.endTime;
+
     await ctx.db.patch(args.id, {
       status: args.status,
-      endTime: args.status === "completed" ? Date.now() : undefined,
+      endTime: nextEndTime,
     });
 
-    // Create notification for candidate about interview result
     if (args.status === "succeeded" || args.status === "failed") {
-      // Get candidate info
       const candidate = await ctx.db
         .query("users")
         .withIndex("by_clerk_id", (q) => q.eq("clerkId", interview.candidateId))
         .first();
 
-      if (!candidate) throw new Error("Candidate not found");
-
-      // Get votes for this interview
       const votes = await ctx.db
         .query("votes")
         .withIndex("by_interview", (q) => q.eq("interviewId", args.id))
         .collect();
 
-      const passCount = votes.filter(vote => vote.vote === "pass").length;
+      const passCount = votes.filter((vote) => vote.vote === "pass").length;
       const totalVotes = votes.length;
       const passPercentage = totalVotes > 0 ? (passCount / totalVotes) * 100 : 0;
 
-      console.log("Creating notification for candidate:", {
-        candidateId: candidate._id,
-        status: args.status,
-        title: args.status === "succeeded" ? "Congratulations! You Passed" : "Interview Result"
-      });
+      // Always write Clerk ID (interview.candidateId) so NotificationBell queries match
+      await createInterviewNotification(
+        ctx,
+        interview.candidateId,
+        args.status === "succeeded" ? "Congratulations! You Passed" : "Interview Result",
+        args.status === "succeeded"
+          ? `Great news! You passed your interview for ${interview.title}. (${passCount}/${totalVotes} pass votes, ${passPercentage.toFixed(0)}%)`
+          : `Your interview for ${interview.title} has been marked as failed. (${passCount}/${totalVotes} pass votes, ${passPercentage.toFixed(0)}%)`,
+        "interview_result",
+        `/interviews/${args.id}`
+      );
 
-      // Create detailed result notification for candidate
-      const candidateNotification = await ctx.runMutation(api.notifications.createNotification, {
-        userId: candidate._id,
-        title: args.status === "succeeded" ? "Congratulations! You Passed" : "Interview Result",
-        message: args.status === "succeeded"
-          ? `Great news! You passed your interview for ${interview.title}. You received ${passCount} pass votes out of ${totalVotes} total votes (${passPercentage.toFixed(0)}% pass rate).`
-          : `Your interview for ${interview.title} has been marked as failed. You received ${passCount} pass votes out of ${totalVotes} total votes (${passPercentage.toFixed(0)}% pass rate).`,
-        type: "interview_result",
-        link: `/interviews/${args.id}`
-      });
-
-      console.log("Created candidate notification:", candidateNotification);
-
-      // Notify interviewers about the final result
       for (const interviewerId of interview.interviewerIds) {
-        if (interviewerId !== identity.subject) { // Don't notify the interviewer who triggered this
-          const interviewer = await ctx.db
-            .query("users")
-            .withIndex("by_clerk_id", (q) => q.eq("clerkId", interviewerId))
-            .first();
-
-          if (interviewer) {
-            await ctx.runMutation(api.notifications.createNotification, {
-              userId: interviewer._id,
-              title: args.status === "succeeded" ? "Candidate Passed Interview" : "Candidate Failed Interview",
-              message: `${candidate.name || "The candidate"} has ${args.status === "succeeded" ? "passed" : "failed"} the interview for ${interview.title}. Final vote count: ${passCount} pass, ${totalVotes - passCount} fail.`,
-              type: "interview_result",
-              link: `/dashboard`
-            });
-          }
+        if (interviewerId !== identity.subject) {
+          await createInterviewNotification(
+            ctx,
+            interviewerId,
+            args.status === "succeeded" ? "Candidate Passed Interview" : "Candidate Failed Interview",
+            `${candidate?.name || "The candidate"} has ${args.status === "succeeded" ? "passed" : "failed"} ${interview.title}. Final vote: ${passCount} pass, ${totalVotes - passCount} fail.`,
+            "interview_result",
+            `/dashboard`
+          );
         }
       }
     }
@@ -252,40 +260,50 @@ export const deleteInterview = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
 
-    // Get the interview to check permissions
     const interview = await ctx.db.get(args.id);
     if (!interview) throw new Error("Interview not found");
 
-    // Only allow deletion if the user is an interviewer
     const isInterviewer = interview.interviewerIds.includes(identity.subject);
-    
     if (!isInterviewer) {
       throw new Error("Only interviewers can delete interviews");
     }
 
-    // Delete all votes associated with this interview
     const votes = await ctx.db
       .query("votes")
       .withIndex("by_interview", (q) => q.eq("interviewId", args.id))
       .collect();
-
-    // Delete each vote
     for (const vote of votes) {
       await ctx.db.delete(vote._id);
     }
 
-    // Delete all comments associated with this interview
     const comments = await ctx.db
       .query("comments")
       .withIndex("by_interview", (q) => q.eq("interviewId", args.id))
       .collect();
-
-    // Delete each comment
     for (const comment of comments) {
       await ctx.db.delete(comment._id);
     }
 
-    // Delete the interview
+    const scorecards = await ctx.db
+      .query("scorecards")
+      .withIndex("by_interview", (q) => q.eq("interviewId", args.id))
+      .collect();
+    for (const sc of scorecards) {
+      await ctx.db.delete(sc._id);
+    }
+
+    // Clean up orphaned candidate notifications pointing to this deleted interview
+    const candidateNotifications = await ctx.db
+      .query("notifications")
+      .withIndex("by_user", (q) => q.eq("userId", interview.candidateId))
+      .collect();
+    const targetLink = `/interviews/${args.id}`;
+    for (const n of candidateNotifications) {
+      if (n.link === targetLink) {
+        await ctx.db.delete(n._id);
+      }
+    }
+
     await ctx.db.delete(args.id);
   },
 });
@@ -300,58 +318,67 @@ export const updateInterview = mutation({
     interviewerIds: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    try {
-      const identity = await ctx.auth.getUserIdentity();
-      if (!identity) throw new Error("Unauthorized");
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
 
-      // Get the interview to check permissions
-      const interview = await ctx.db.get(args.id);
-      if (!interview) {
-        console.error(`Interview not found with ID: ${args.id}`);
-        throw new Error("Interview not found. It may have been deleted.");
-      }
-
-      // Only allow editing if the user is an interviewer and interview is scheduled
-      const isInterviewer = interview.interviewerIds.includes(identity.subject);
-      if (!isInterviewer) {
-        throw new Error("Only interviewers can edit interviews");
-      }
-      if (interview.status !== "scheduled") {
-        throw new Error("Only scheduled interviews can be edited");
-      }
-
-      return await ctx.db.patch(args.id, {
-        title: args.title,
-        description: args.description,
-        startTime: args.startTime,
-        candidateId: args.candidateId,
-        interviewerIds: args.interviewerIds,
-      });
-    } catch (error: any) {
-      console.error("Error updating interview:", error);
-      throw error;
+    const interview = await ctx.db.get(args.id);
+    if (!interview) {
+      throw new Error("Interview not found. It may have been deleted.");
     }
+
+    const isInterviewer = interview.interviewerIds.includes(identity.subject);
+    if (!isInterviewer) {
+      throw new Error("Only interviewers can edit interviews");
+    }
+    if (interview.status !== "scheduled") {
+      throw new Error("Only scheduled interviews can be edited");
+    }
+
+    const title = args.title.trim();
+    if (!title) throw new Error("Interview title is required");
+
+    const candidate = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.candidateId))
+      .first();
+    if (!candidate) throw new Error("Selected candidate not found");
+
+    return await ctx.db.patch(args.id, {
+      title,
+      description: args.description,
+      startTime: args.startTime,
+      candidateId: args.candidateId,
+      interviewerIds: args.interviewerIds,
+    });
   },
 });
 
-// Add a reminder notification mutation
 export const sendInterviewReminder = mutation({
   args: {
     interviewId: v.id("interviews"),
   },
   handler: async (ctx, args) => {
-    const interview = await ctx.db.get(args.interviewId)
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+
+    const interview = await ctx.db.get(args.interviewId);
     if (!interview) {
-      throw new Error("Interview not found")
+      throw new Error("Interview not found");
     }
 
-    const startTime = new Date(interview.startTime)
-    const now = new Date()
-    const timeUntilInterview = startTime.getTime() - now.getTime()
+    if (!interview.interviewerIds.includes(identity.subject)) {
+      throw new Error("Only interviewers can dispatch reminders");
+    }
 
-    // Only send reminder if interview is within next 24 hours
+    const candidate = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", interview.candidateId))
+      .first();
+
+    const startTime = new Date(interview.startTime);
+    const timeUntilInterview = startTime.getTime() - Date.now();
+
     if (timeUntilInterview > 0 && timeUntilInterview <= 24 * 60 * 60 * 1000) {
-      // Send reminder to candidate
       await createInterviewNotification(
         ctx,
         interview.candidateId,
@@ -359,26 +386,28 @@ export const sendInterviewReminder = mutation({
         `Your interview for ${interview.title} is scheduled for ${startTime.toLocaleString()}`,
         "interview_reminder",
         `/interviews/${args.interviewId}`
-      )
+      );
 
-      // Send reminder to interviewers
       for (const interviewerId of interview.interviewerIds) {
         await createInterviewNotification(
           ctx,
           interviewerId,
           "Interview Reminder",
-          `You have an interview with ${interview.candidateId} for ${interview.title} scheduled for ${startTime.toLocaleString()}`,
+          `You have an interview with ${candidate?.name || "the candidate"} for ${interview.title} at ${startTime.toLocaleString()}`,
           "interview_reminder",
           `/dashboard`
-        )
+        );
       }
     }
   },
-})
+});
 
 export const getInterview = query({
   args: { id: v.id("interviews") },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return null;
+
     return await ctx.db.get(args.id);
   },
 });

@@ -46,6 +46,15 @@ function MeetingRoom() {
   const call = useCall();
   const { isInterviewer } = useUserRole();
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<"code" | "canvas">("code");
+  const [hasOpenedCanvas, setHasOpenedCanvas] = useState<boolean>(false);
+  const [isMobile, setIsMobile] = useState<boolean>(false);
+
+  useEffect(() => {
+    const checkViewport = () => setIsMobile(window.innerWidth < 768);
+    checkViewport();
+    window.addEventListener("resize", checkViewport);
+    return () => window.removeEventListener("resize", checkViewport);
+  }, []);
 
   // Interviewer Assessment State
   const [interviewerNotes, setInterviewerNotes] = useState<string>("");
@@ -247,8 +256,8 @@ function MeetingRoom() {
   }
 
   return (
-    <div className="h-[calc(100vh-4rem-1px)] relative glass-canvas">
-      <ResizablePanelGroup direction="horizontal">
+    <div className="h-[calc(100vh-3.25rem)] relative glass-canvas">
+      <ResizablePanelGroup direction={isMobile ? "vertical" : "horizontal"}>
         {/* LEFT PANE: VIDEO STREAM */}
         <ResizablePanel defaultSize={35} minSize={25} maxSize={100} className="relative">
           <div className="absolute inset-0">
@@ -275,7 +284,7 @@ function MeetingRoom() {
                 <div className="flex items-center gap-2">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="icon" className="size-10 glass-btn-secondary border-white/10">
+                      <Button variant="outline" size="icon" aria-label="Change video layout" className="size-10 glass-btn-secondary border-white/10">
                         <LayoutListIcon className="size-4" />
                       </Button>
                     </DropdownMenuTrigger>
@@ -292,6 +301,7 @@ function MeetingRoom() {
                   <Button
                     variant="outline"
                     size="icon"
+                    aria-label="Toggle participants drawer"
                     className={`size-10 glass-btn-secondary border-white/10 ${showParticipants ? "bg-white/15" : ""}`}
                     onClick={() => setShowParticipants(!showParticipants)}
                     title="Participants"
@@ -305,6 +315,7 @@ function MeetingRoom() {
                       <Button
                         variant="outline"
                         size="icon"
+                        aria-label="Toggle AI Co-Pilot drawer"
                         className={`size-10 cursor-pointer transition-all ${
                           isCopilotOpen
                             ? "glass-btn-primary bg-indigo-600 border-indigo-400/50 shadow-lg shadow-indigo-500/30"
@@ -359,7 +370,10 @@ function MeetingRoom() {
               </button>
 
               <button
-                onClick={() => setActiveWorkspaceTab("canvas")}
+                onClick={() => {
+                  setHasOpenedCanvas(true);
+                  setActiveWorkspaceTab("canvas");
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                   activeWorkspaceTab === "canvas"
                     ? "glass-btn-primary bg-indigo-600 text-white shadow-md shadow-indigo-500/25"
@@ -393,7 +407,7 @@ function MeetingRoom() {
             </div>
 
             <div className={activeWorkspaceTab === "canvas" ? "h-full flex flex-col" : "hidden"}>
-              <SystemDesignCanvas call={call} />
+              {hasOpenedCanvas && <SystemDesignCanvas call={call} />}
             </div>
           </div>
         </ResizablePanel>

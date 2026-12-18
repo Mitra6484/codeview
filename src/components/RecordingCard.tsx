@@ -2,9 +2,7 @@ import { CallRecording } from "@stream-io/video-react-sdk";
 import toast from "react-hot-toast";
 import { format } from "date-fns";
 import { calculateRecordingDuration } from "@/lib/utils";
-import { Card, CardContent, CardFooter, CardHeader } from "./ui/card";
 import { CalendarIcon, ClockIcon, CopyIcon, PlayIcon, Loader2Icon } from "lucide-react";
-import { Button } from "./ui/button";
 import { useState } from "react";
 
 function RecordingCard({ recording }: { recording: CallRecording }) {
@@ -33,7 +31,6 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
 
   return (
     <div className="glass-card rounded-2xl border border-white/10 hover:border-indigo-500/30 transition-all duration-300 shadow-xl overflow-hidden flex flex-col justify-between group">
-      {/* CARD HEADER */}
       <div className="p-5 pb-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center text-xs font-mono text-slate-300 gap-2">
@@ -47,22 +44,20 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
         </div>
       </div>
 
-      {/* CARD CONTENT - VIDEO PREVIEW */}
       <div className="px-5">
-        <div
-          className="w-full aspect-video rounded-xl relative overflow-hidden bg-gradient-to-tr from-slate-950 via-slate-900 to-indigo-950/40 border border-white/10 flex items-center justify-center cursor-pointer group/thumb"
+        <button
+          type="button"
+          className="w-full aspect-video rounded-xl relative overflow-hidden bg-gradient-to-tr from-slate-950 via-slate-900 to-indigo-950/40 border border-white/10 flex items-center justify-center cursor-pointer group/thumb focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           onClick={() => window.open(recording.url, "_blank")}
+          aria-label="Play interview recording"
         >
-          {/* Subtle grid backdrop */}
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-indigo-500/10 via-transparent to-transparent pointer-events-none" />
-          
           <div className="size-12 rounded-full glass-surface border border-white/20 flex items-center justify-center group-hover/thumb:scale-110 group-hover/thumb:bg-indigo-600 group-hover/thumb:border-indigo-400 transition-all shadow-lg text-white">
             <PlayIcon className="size-5 fill-white ml-0.5" />
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* CARD FOOTER */}
       <div className="p-5 pt-4 flex gap-2">
         <button
           className="flex-1 glass-btn-primary py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-indigo-500/20"
@@ -76,6 +71,7 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
           onClick={handleCopyLink}
           disabled={isCopying}
           title="Copy Link"
+          aria-label="Copy recording link"
         >
           {isCopying ? (
             <Loader2Icon className="size-4 animate-spin text-indigo-400" />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import {
   Server,
   Database,
@@ -472,6 +472,33 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
   // Collaborative Sync Refs
   const isRemoteCanvasUpdateRef = useRef(false);
   const syncCanvasTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const hasLoadedLocalRef = useRef(false);
+
+  // Hydrate standalone canvas state from localStorage (skip during live call sync)
+  useEffect(() => {
+    if (call || hasLoadedLocalRef.current) return;
+    hasLoadedLocalRef.current = true;
+    try {
+      const saved = localStorage.getItem("codeview_canvas_state_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed?.nodes) && parsed.nodes.length > 0) {
+          setNodes(parsed.nodes);
+        }
+        if (Array.isArray(parsed?.edges)) {
+          setEdges(parsed.edges);
+        }
+      }
+    } catch {}
+  }, [call]);
+
+  // Persist standalone canvas edits locally
+  useEffect(() => {
+    if (call) return;
+    try {
+      localStorage.setItem("codeview_canvas_state_v1", JSON.stringify({ nodes, edges }));
+    } catch {}
+  }, [nodes, edges, call]);
 
   // Broadcast canvas changes over call
   useEffect(() => {
@@ -541,26 +568,19 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
 
   const [isCritiquing, setIsCritiquing] = useState(false);
   const [criticResult, setCriticResult] = useState<ArchitectureCriticResponse | null>(null);
-  const [simulationResult, setSimulationResult] = useState<SimulationReport | null>(null);
+  const [manualSimulationResult, setManualSimulationResult] = useState<SimulationReport | null>(null);
   const [drawerTab, setDrawerTab] = useState<"simulation" | "critic">("simulation");
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const canvasRef = useRef<SVGSVGElement | null>(null);
 
-  // Continuous Live Simulation Heartbeat
-  useEffect(() => {
-    if (!isLiveSimulating) return;
-
-    // Initial calculation
-    const report = calculateSimulation(nodes, edges, targetQps, activeFaults);
-    setSimulationResult(report);
-
-    const interval = setInterval(() => {
-      setSimulationResult(calculateSimulation(nodes, edges, targetQps, activeFaults));
-    }, 2000);
-
-    return () => clearInterval(interval);
+  // Deterministic live simulation derived cleanly without wasteful 2s timer loops
+  const liveSimulationResult = useMemo(() => {
+    if (!isLiveSimulating) return null;
+    return calculateSimulation(nodes, edges, targetQps, activeFaults);
   }, [isLiveSimulating, nodes, edges, targetQps, activeFaults]);
+
+  const simulationResult = liveSimulationResult ?? manualSimulationResult;
 
   // Protocol changer
   const handleChangeEdgeProtocol = (idx: number, protocol: string) => {
@@ -637,13 +657,10 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
     setSelectedEdgeIdx(null);
   };
 
-  // Node MouseDown handler for dragging
-  const handleMouseDownNode = (e: React.MouseEvent, id: string) => {
+  // Node PointerDown handler for mouse & touch dragging
+  const handlePointerDownNode = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
-    if (connectSourceId) {
-      // Don't drag while linking
-      return;
-    }
+    if (connectSourceId) return;
 
     const node = nodes.find((n) => n.id === id);
     if (!node) return;
@@ -652,23 +669,22 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
     setSelectedEdgeIdx(null);
     setDraggingId(id);
     setDragOffset({
-      x: e.clientX - node.x,
-      y: e.clientY - node.y,
+      x: e.clientX / zoomLevel - node.x,
+      y: e.clientY / zoomLevel - node.y,
     });
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!draggingId || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const newX = Math.max(20, Math.min(rect.width - 170, e.clientX - dragOffset.x));
-    const newY = Math.max(20, Math.min(rect.height - 100, e.clientY - dragOffset.y));
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!draggingId) return;
+    const newX = Math.max(20, Math.min(1200, Math.round(e.clientX / zoomLevel - dragOffset.x)));
+    const newY = Math.max(20, Math.min(720, Math.round(e.clientY / zoomLevel - dragOffset.y)));
 
     setNodes((prev) =>
       prev.map((n) => (n.id === draggingId ? { ...n, x: newX, y: newY } : n))
     );
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = () => {
     setDraggingId(null);
   };
 
@@ -726,7 +742,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
     setIsDrawerOpen(true);
     toast(`Simulating ${targetQps.toLocaleString()} QPS load burst across architecture...`, { icon: "⚡" });
     const report = calculateSimulation(nodes, edges, targetQps, activeFaults);
-    setSimulationResult(report);
+    setManualSimulationResult(report);
     setTimeout(() => {
       setIsSimulating(false);
       toast.success(`Traffic burst complete: ${report.achievedQps.toLocaleString()} QPS processed!`);
@@ -747,7 +763,11 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
         edges,
       });
       setCriticResult(res);
-      toast.success("Atlas architecture audit completed!");
+      if (res.isDegraded) {
+        toast("Atlas AI timed out — showing baseline topology audit.", { icon: "⚠️" });
+      } else {
+        toast.success("Atlas architecture audit completed!");
+      }
     } catch (e) {
       console.error("AI Critique failed:", e);
       toast.error("Failed to critique architecture");
@@ -1036,11 +1056,35 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
             </div>
           )}
 
+          {/* Zoom Controls */}
+          <div className="flex items-center gap-1 bg-white/[0.04] border border-white/10 rounded-xl px-1.5 py-0.5">
+            <button
+              onClick={() => setZoomLevel((z) => Math.max(0.6, Number((z - 0.1).toFixed(1))))}
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              title="Zoom Out"
+              aria-label="Zoom out canvas"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-[10px] font-mono text-slate-300 px-1 min-w-[36px] text-center">
+              {Math.round(zoomLevel * 100)}%
+            </span>
+            <button
+              onClick={() => setZoomLevel((z) => Math.min(1.5, Number((z + 0.1).toFixed(1))))}
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              title="Zoom In"
+              aria-label="Zoom in canvas"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           {/* Reset button */}
           <button
             onClick={handleReset}
             className="p-1.5 rounded-xl glass-btn-secondary text-slate-400 hover:text-white text-xs cursor-pointer"
             title="Reset Architecture to Baseline"
+            aria-label="Reset canvas architecture"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -1076,22 +1120,22 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
       </div>
 
       {/* WORKSPACE BODY: Palette + Canvas + AI Drawer */}
-      <div className="flex-1 flex overflow-hidden relative">
-        {/* LEFT PALETTE (Component Toolbox) */}
-        <div className="w-56 glass-nav border-r border-white/10 p-3.5 flex flex-col gap-3 overflow-y-auto z-10 shrink-0">
-          <div className="flex items-center justify-between pb-2 border-b border-white/10 text-xs font-semibold text-slate-300">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative">
+        {/* LEFT PALETTE (Responsive: horizontal bar on mobile, sidebar on desktop) */}
+        <div className="w-full md:w-56 glass-nav border-b md:border-b-0 md:border-r border-white/10 p-3 flex md:flex-col gap-2 md:gap-3 overflow-x-auto md:overflow-y-auto z-10 shrink-0">
+          <div className="hidden md:flex items-center justify-between pb-2 border-b border-white/10 text-xs font-semibold text-slate-300">
             <span>Component Palette</span>
             <span className="text-[10px] font-mono text-slate-500">10 Blocks</span>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="flex md:flex-col gap-1.5">
             {COMPONENT_PALETTE.map((comp) => {
               const Icon = comp.icon;
               return (
                 <button
                   key={comp.type}
                   onClick={() => handleAddComponent(comp)}
-                  className="w-full p-2.5 rounded-xl glass-card border border-white/5 hover:border-white/20 flex items-center gap-2.5 text-left text-xs transition-all group cursor-pointer"
+                  className="shrink-0 md:w-full p-2.5 rounded-xl glass-card border border-white/5 hover:border-white/20 flex items-center gap-2.5 text-left text-xs transition-all group cursor-pointer"
                 >
                   <div
                     className={`w-7 h-7 rounded-lg bg-gradient-to-tr ${comp.color} flex items-center justify-center text-white shadow-sm shrink-0`}
@@ -1102,26 +1146,33 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
                     <span className="font-semibold text-white block group-hover:text-indigo-200 truncate">
                       {comp.label}
                     </span>
-                    <span className="text-[10px] text-slate-400 block truncate">{comp.tech}</span>
+                    <span className="text-[10px] text-slate-400 hidden md:block truncate">{comp.tech}</span>
                   </div>
-                  <Plus className="w-3 h-3 text-slate-500 group-hover:text-white ml-auto shrink-0" />
+                  <Plus className="w-3 h-3 text-slate-500 group-hover:text-white ml-auto shrink-0 hidden md:block" />
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* SVG INTERACTIVE CANVAS */}
+        {/* SVG INTERACTIVE CANVAS (Scrollable pan + zoom + Pointer Events) */}
         <div
-          className="flex-1 relative overflow-hidden bg-slate-950/80 cursor-crosshair"
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
+          className="flex-1 relative overflow-auto bg-slate-950/80 cursor-crosshair touch-none"
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
           onClick={() => {
             setSelectedNodeId(null);
             setSelectedEdgeIdx(null);
             setConnectSourceId(null);
           }}
         >
+          <div
+            className="relative min-w-[1150px] min-h-[680px]"
+            style={{
+              transform: `scale(${zoomLevel})`,
+              transformOrigin: "top left",
+            }}
+          >
           {/* Ambient Canvas Grid Dots */}
           <div
             className="absolute inset-0 pointer-events-none opacity-20"
@@ -1312,7 +1363,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
             return (
               <div
                 key={node.id}
-                onMouseDown={(e) => handleMouseDownNode(e, node.id)}
+                onPointerDown={(e) => handlePointerDownNode(e, node.id)}
                 onClick={(e) => handleNodeClick(e, node.id)}
                 style={{
                   left: `${node.x}px`,
@@ -1428,6 +1479,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
               </div>
             );
           })}
+          </div>
         </div>
 
         {/* RIGHT DRAWER: SIMULATION REPORT & AI CRITIC */}
@@ -1480,10 +1532,10 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
                         <div className="p-3 rounded-2xl glass-card border border-white/10 bg-slate-900/60">
                           <span className="text-[10px] text-slate-400 block font-medium">Achieved Throughput</span>
                           <div className="flex items-baseline gap-1 mt-0.5">
-                            <span className={`text-lg font-extrabold font-mono ${simulationResult.achievedQps < 50000 ? "text-rose-400" : "text-emerald-400"}`}>
+                            <span className={`text-lg font-extrabold font-mono ${simulationResult.achievedQps < targetQps * 0.5 ? "text-rose-400" : "text-emerald-400"}`}>
                               {simulationResult.achievedQps.toLocaleString()}
                             </span>
-                            <span className="text-[10px] text-slate-400">/ 100k QPS</span>
+                            <span className="text-[10px] text-slate-400">/ {(targetQps / 1000).toFixed(0)}k QPS</span>
                           </div>
                         </div>
 
@@ -1606,7 +1658,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
                         onClick={handleSimulateTraffic}
                         className="glass-btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white cursor-pointer"
                       >
-                        Simulate 100k QPS Load
+                        Simulate {(targetQps / 1000).toFixed(0)}k QPS Load
                       </button>
                     </div>
                   )}
@@ -1619,7 +1671,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
                   {isCritiquing ? (
                     <div className="py-12 flex flex-col items-center justify-center space-y-3 text-center">
                       <div className="w-8 h-8 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
-                      <p className="text-xs text-slate-400">Atlas is auditing partition tolerance & 100k QPS bottlenecks...</p>
+                      <p className="text-xs text-slate-400">Atlas is auditing partition tolerance & {(targetQps / 1000).toFixed(0)}k QPS bottlenecks...</p>
                     </div>
                   ) : criticResult ? (
                     <div className="space-y-4 pt-3 text-xs leading-relaxed">
@@ -1646,7 +1698,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
                         }`}
                       >
                         <span>Verdict: {criticResult.executiveVerdict}</span>
-                        <span className="text-[10px] font-mono opacity-80">100k QPS Test</span>
+                        <span className="text-[10px] font-mono opacity-80">{(targetQps / 1000).toFixed(0)}k QPS Test</span>
                       </div>
 
                       {/* SPOFs (Single Point of Failure) */}
@@ -1725,7 +1777,7 @@ export default function SystemDesignCanvas({ call }: SystemDesignCanvasProps = {
             </div>
 
             <div className="pt-3 border-t border-white/10 text-[10px] text-slate-500 font-mono text-center">
-              Atlas Agent • Free OpenRouter Llama 3.3 Engine
+              Atlas Agent • OpenRouter Multi-Model Engine
             </div>
           </div>
         )}

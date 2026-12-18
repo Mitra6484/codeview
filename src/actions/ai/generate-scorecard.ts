@@ -1,66 +1,92 @@
 "use server";
 
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
+import { z } from "zod";
+import { callAiStructured } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
 
-export interface ScorecardInput {
-  interviewTitle: string;
-  candidateName: string;
-  interviewerNotes?: string;
-  comments?: Array<{ author: string; content: string; rating?: number }>;
-  codeSnippet?: string;
-  language?: string;
-}
+const ScorecardInputSchema = z.object({
+  interviewTitle: z.string().max(300),
+  candidateName: z.string().max(200),
+  interviewerNotes: z.string().max(8_000).optional(),
+  comments: z
+    .array(
+      z.object({
+        author: z.string().max(150),
+        content: z.string().max(4_000),
+        rating: z.number().optional(),
+      })
+    )
+    .max(50)
+    .optional(),
+  codeSnippet: z.string().max(20_000).optional(),
+  language: z.string().max(32).optional(),
+});
 
-export interface ScorecardDimension {
-  name: string;
-  score: number; // 0 - 100
-  feedback: string;
-}
+export type ScorecardInput = z.infer<typeof ScorecardInputSchema>;
 
-export interface ExecutiveScorecardResponse {
-  overallScore: number; // 0 - 100
-  verdict: "Strong Hire" | "Hire" | "Lean Hire" | "No Hire";
-  verdictRationale: string;
-  dimensions: {
-    algorithmicRigor: ScorecardDimension;
-    verbalCommunication: ScorecardDimension;
-    codeHygiene: ScorecardDimension;
-    problemSolvingAgility: ScorecardDimension;
-    edgeCaseDefensiveness: ScorecardDimension;
-  };
-  keyStrengths: string[];
-  growthAreas: string[];
-  candidateFeedbackLetter: string;
+const ScorecardDimensionSchema = z.object({
+  name: z.string(),
+  score: z.number().min(0).max(100),
+  feedback: z.string(),
+});
+
+export type ScorecardDimension = z.infer<typeof ScorecardDimensionSchema>;
+
+const ExecutiveScorecardOutputSchema = z.object({
+  overallScore: z.number().min(0).max(100),
+  verdict: z.enum(["Strong Hire", "Hire", "Lean Hire", "No Hire"]),
+  verdictRationale: z.string(),
+  dimensions: z.object({
+    algorithmicRigor: ScorecardDimensionSchema,
+    verbalCommunication: ScorecardDimensionSchema,
+    codeHygiene: ScorecardDimensionSchema,
+    problemSolvingAgility: ScorecardDimensionSchema,
+    edgeCaseDefensiveness: ScorecardDimensionSchema,
+  }),
+  keyStrengths: z.array(z.string()),
+  growthAreas: z.array(z.string()),
+  candidateFeedbackLetter: z.string(),
+});
+
+export type ExecutiveScorecardResponse = z.infer<
+  typeof ExecutiveScorecardOutputSchema
+> & {
   modelUsed?: string;
-}
+  isDegraded?: boolean;
+};
 
 export async function generateExecutiveScorecard(
-  input: ScorecardInput
+  rawInput: ScorecardInput
 ): Promise<ExecutiveScorecardResponse> {
+  const input = ScorecardInputSchema.parse(rawInput);
+
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "generate-scorecard", 12, 60_000);
+
     const systemPrompt = `
 You are Veritas, the Principal Technical Bar Raiser & Hiring Review Board Chair evaluating an engineering interview on Codeview.
-You must be 100% objective, rigorous, and accurately calibrated.
+Be 100% objective, rigorous, and calibrated.
 
 CALIBRATION SCORING RUBRIC:
-- 85 - 100 ("Strong Hire"): ONLY for candidates with verified optimal algorithmic solutions, clean idioms, defensive edge-case handling, and proactive articulation.
-- 70 - 84 ("Hire"): Candidate delivered a working solution with good structure, passed test criteria, and communicated clearly with minor interviewer guidance.
-- 50 - 69 ("Lean Hire"): Solved only via brute force or incomplete logic, showed hesitation on data structure trade-offs, or required multiple hints.
-- 0 - 49 ("No Hire"): Candidate wrote broken/empty code, failed syntax or runtime execution, or showed significant gaps in foundational computer science principles.
-- If interviewer ratings average <= 2.5/5 or if code is absent, verdict MUST be "No Hire".
+- 85-100 ("Strong Hire"): Verified optimal solution, clean idioms, defensive edge-case handling, and clear articulation.
+- 70-84 ("Hire"): Working solution with good structure and communication, minor guidance needed.
+- 50-69 ("Lean Hire"): Brute-force/incomplete solution or required substantial hints.
+- 0-49 ("No Hire"): Broken/absent code or fundamental CS gaps. If interviewer ratings average <= 2.5/5 and code is absent, verdict MUST be "No Hire".
 
-Analyze the 5 key engineering dimensions:
-1. Algorithmic Rigor & Correctness (0-100)
-2. Verbal Communication & Articulation (0-100)
-3. Code Hygiene, Idiomatic Conventions & Readability (0-100)
-4. Problem-Solving Agility (0-100)
-5. Edge Case Defensiveness & Reliability (0-100)
+${ANTI_INJECTION_DIRECTIVE}
 
-Output STRICTLY as valid JSON matching this schema:
+Output STRICTLY valid JSON matching:
 {
   "overallScore": number (0-100),
   "verdict": "Strong Hire" | "Hire" | "Lean Hire" | "No Hire",
-  "verdictRationale": "Executive summary of the hiring recommendation",
+  "verdictRationale": "Executive summary of hiring recommendation",
   "dimensions": {
     "algorithmicRigor": { "name": "Algorithmic Rigor", "score": number, "feedback": "Detailed observation" },
     "verbalCommunication": { "name": "Verbal Communication", "score": number, "feedback": "Detailed observation" },
@@ -70,65 +96,77 @@ Output STRICTLY as valid JSON matching this schema:
   },
   "keyStrengths": ["Strength 1", "Strength 2", "Strength 3"],
   "growthAreas": ["Growth Area 1", "Growth Area 2"],
-  "candidateFeedbackLetter": "A constructive, professional letter addressing the candidate with actionable improvement guidance."
-}
-`;
+  "candidateFeedbackLetter": "Constructive feedback letter to candidate."
+}`;
 
     const commentsSummary = input.comments?.length
-      ? input.comments.map((c) => `- [${c.author}${c.rating ? ` (${c.rating}/5)` : ""}]: ${c.content}`).join("\n")
+      ? input.comments
+          .map(
+            (c) =>
+              `- [${sanitizeInput(c.author, 80)}${c.rating ? ` (${c.rating}/5)` : ""}]: ${sanitizeInput(c.content, 1000)}`
+          )
+          .join("\n")
       : "No formal interviewer comments entered yet.";
 
     const prompt = `
-INTERVIEW SESSION: ${input.interviewTitle}
-CANDIDATE: ${input.candidateName}
+INTERVIEW SESSION: ${sanitizeInput(input.interviewTitle, 250)}
+CANDIDATE: ${sanitizeInput(input.candidateName, 120)}
+LANGUAGE: ${sanitizeInput(input.language || "text", 24)}
+
+PRIVATE INTERVIEWER OBSERVATION NOTES:
+${wrapUntrusted("interviewer_notes", sanitizeInput(input.interviewerNotes || "None provided.", 4000))}
 
 INTERVIEWER LOGGED COMMENTS & RATINGS:
-${commentsSummary}
+${wrapUntrusted("comments", commentsSummary)}
 
 CANDIDATE SUBMITTED CODE:
-\`\`\`${input.language || "text"}
-${input.codeSnippet || "// Code was executed during the live session"}
-\`\`\`
+${wrapUntrusted("candidate_code", sanitizeInput(input.codeSnippet || "// No code snippet captured", 15000))}
 
-Generate a high-signal Executive Hiring Scorecard in JSON format now.`;
+Generate the calibrated Executive Hiring Scorecard in valid JSON.`;
 
-    const aiRes = await callAi({
-      taskType: "EVALUATION",
-      systemPrompt,
-      prompt,
-      temperature: 0.2,
-      jsonMode: true,
-    });
+    const { data, modelUsed } = await callAiStructured(
+      {
+        taskType: "EVALUATION",
+        systemPrompt,
+        prompt,
+        temperature: 0.2,
+        maxTokens: 1400,
+        timeoutMs: 14_000,
+      },
+      ExecutiveScorecardOutputSchema
+    );
 
-    const jsonStr = extractCleanJson(aiRes.text);
-    const parsed = JSON.parse(jsonStr) as ExecutiveScorecardResponse;
     return {
-      ...parsed,
-      modelUsed: aiRes.modelUsed,
+      ...data,
+      modelUsed,
+      isDegraded: false,
     };
-  } catch (error: any) {
-    console.warn("Veritas scorecard fallback activated, computing calibrated baseline:", error);
-
-    // Calculate deterministic rating based on actual candidate comments and code presence
-    const ratings = input.comments?.map((c) => c.rating).filter((r): r is number => typeof r === "number") || [];
-    const avgRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null;
+  } catch (error) {
+    console.warn("Veritas scorecard degraded fallback:", error);
+    const ratings =
+      input.comments
+        ?.map((c) => c.rating)
+        .filter((r): r is number => typeof r === "number") || [];
+    const avgRating = ratings.length
+      ? ratings.reduce((a, b) => a + b, 0) / ratings.length
+      : null;
     const hasCode = Boolean(input.codeSnippet && input.codeSnippet.trim().length > 30);
 
-    let overall = 68;
+    let overall = 64;
     let verdict: "Strong Hire" | "Hire" | "Lean Hire" | "No Hire" = "Lean Hire";
 
     if (avgRating !== null) {
       if (avgRating >= 4.5 && hasCode) {
-        overall = 90;
+        overall = 88;
         verdict = "Strong Hire";
       } else if (avgRating >= 3.5) {
-        overall = 78;
+        overall = 76;
         verdict = "Hire";
       } else if (avgRating >= 2.5) {
-        overall = 60;
+        overall = 58;
         verdict = "Lean Hire";
       } else {
-        overall = 38;
+        overall = 36;
         verdict = "No Hire";
       }
     } else if (!hasCode) {
@@ -140,52 +178,41 @@ Generate a high-signal Executive Hiring Scorecard in JSON format now.`;
       overallScore: overall,
       verdict,
       verdictRationale:
-        verdict === "No Hire"
-          ? "Candidate did not provide verified code implementation or sufficient positive interviewer signals."
-          : verdict === "Lean Hire"
-          ? "Candidate showed foundational reasoning but required structural guidance on efficiency and scale."
-          : verdict === "Hire"
-          ? "Candidate demonstrated solid implementation competence and clear technical articulation."
-          : "Candidate demonstrated mastery across algorithmic design, modular code structure, and communication.",
+        "Provisional calibrated baseline (live AI synthesis timed out); grounded in logged ratings and code presence.",
       dimensions: {
         algorithmicRigor: {
           name: "Algorithmic Rigor",
-          score: Math.min(100, Math.max(20, overall + 2)),
+          score: overall,
           feedback: hasCode
-            ? "Constructed an algorithmic flow addressing primary problem criteria."
-            : "No submitted code was available to assess algorithmic complexity.",
+            ? "Baseline score derived from submitted code and interviewer rubric."
+            : "No verified code implementation was available.",
         },
         verbalCommunication: {
           name: "Verbal Communication",
-          score: Math.min(100, Math.max(20, overall - 2)),
-          feedback: "Articulated concepts during session discussion.",
+          score: overall,
+          feedback: "Reflects logged session notes.",
         },
         codeHygiene: {
           name: "Code Hygiene & Style",
-          score: hasCode ? Math.min(100, Math.max(20, overall + 4)) : 20,
-          feedback: hasCode ? "Readable formatting and syntax." : "Incomplete submission.",
+          score: hasCode ? overall : 20,
+          feedback: hasCode ? "Pending full AI syntax audit." : "Incomplete submission.",
         },
         problemSolvingAgility: {
           name: "Problem-Solving Agility",
-          score: Math.min(100, Math.max(20, overall)),
-          feedback: "Responded to constraints raised in session.",
+          score: overall,
+          feedback: "Based on interviewer ratings.",
         },
         edgeCaseDefensiveness: {
           name: "Edge Case Defensiveness",
-          score: Math.min(100, Math.max(20, overall - 5)),
-          feedback: "Boundary condition coverage can be expanded.",
+          score: Math.max(20, overall - 5),
+          feedback: "Verify boundary coverage manually.",
         },
       },
-      keyStrengths: [
-        "Engaged with interviewer on problem parameters.",
-        hasCode ? "Produced syntax for core problem logic." : "Reviewed system expectations.",
-      ],
-      growthAreas: [
-        "Ensure full test coverage for extreme boundary cases.",
-        "Proactively state Big-O bounds early in problem deconstruction.",
-      ],
-      candidateFeedbackLetter: `Hi ${input.candidateName},\n\nThank you for participating in the technical interview session today. Our review board evaluated your performance based on code correctness, communication, and algorithmic trade-offs.\n\nContinue practicing boundary-condition analysis and structured problem decomposition.\n\nBest regards,\nEngineering Hiring Review Committee`,
+      keyStrengths: ["Session completed and rubric signals recorded."],
+      growthAreas: ["Retry AI synthesis once model connectivity recovers."],
+      candidateFeedbackLetter: `Hi ${input.candidateName},\n\nThank you for interviewing for ${input.interviewTitle}. Our engineering team has recorded your session feedback and will follow up with next steps shortly.\n\nBest regards,\nHiring Committee`,
       modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

@@ -203,7 +203,7 @@ export function NotificationBell() {
       </PopoverTrigger>
 
       <PopoverContent
-        className="w-[380px] p-0 rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-white"
+        className="w-[calc(100vw-1.5rem)] sm:w-[380px] p-0 rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-white"
         align="end"
         sideOffset={8}
       >
@@ -226,6 +226,7 @@ export function NotificationBell() {
               onClick={() => setSoundEnabled(!soundEnabled)}
               className="p-1 rounded-lg hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
               title={soundEnabled ? "Mute notification chime" : "Unmute notification chime"}
+              aria-label={soundEnabled ? "Mute notification chime" : "Unmute notification chime"}
             >
               {soundEnabled ? (
                 <Volume2 className="w-3.5 h-3.5 text-slate-300" />
@@ -240,6 +241,7 @@ export function NotificationBell() {
                 onClick={handleMarkAllAsRead}
                 className="p-1 rounded-lg hover:bg-white/10 text-indigo-400 hover:text-indigo-300 transition-colors cursor-pointer"
                 title="Mark all as read"
+                aria-label="Mark all notifications as read"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
               </button>
@@ -251,6 +253,7 @@ export function NotificationBell() {
                 onClick={handleClearAll}
                 className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
                 title="Clear all notifications"
+                aria-label="Clear all notifications"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -290,13 +293,21 @@ export function NotificationBell() {
                   <motion.div
                     key={notification._id}
                     layout
+                    role="button"
+                    tabIndex={0}
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.95 }}
                     transition={{ duration: 0.15 }}
                     onClick={() => handleNotificationClick(notification)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleNotificationClick(notification);
+                      }
+                    }}
                     className={cn(
-                      "group relative p-2.5 rounded-xl transition-all cursor-pointer border flex items-start gap-3",
+                      "group relative p-2.5 rounded-xl transition-all cursor-pointer border flex items-start gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400",
                       notification.read
                         ? "bg-white/[0.02] border-white/5 hover:bg-white/[0.05]"
                         : "bg-indigo-500/[0.08] border-indigo-500/25 hover:bg-indigo-500/[0.12] shadow-sm"
@@ -328,11 +339,12 @@ export function NotificationBell() {
                       </span>
                     </div>
 
-                    {/* Delete action on hover */}
+                    {/* Delete action visible on touch & focus */}
                     <button
                       onClick={(e) => handleDeleteNotification(e, notification._id)}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
+                      className="sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 p-1 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-all cursor-pointer"
                       title="Dismiss"
+                      aria-label="Dismiss notification"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -358,7 +370,7 @@ export function NotificationBell() {
         {/* FOOTER */}
         <div className="p-2 border-t border-white/10 bg-slate-900/40 text-center">
           <span className="text-[10px] text-slate-500 font-mono">
-            CodeView Real-Time Sync
+            Codeview Real-Time Sync
           </span>
         </div>
       </PopoverContent>

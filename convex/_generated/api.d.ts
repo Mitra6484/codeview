@@ -16,8 +16,10 @@ import type {
 import type * as comments from "../comments.js";
 import type * as http from "../http.js";
 import type * as interviews from "../interviews.js";
+import type * as mockSessions from "../mockSessions.js";
 import type * as notifications from "../notifications.js";
 import type * as questions from "../questions.js";
+import type * as scorecards from "../scorecards.js";
 import type * as users from "../users.js";
 import type * as votes from "../votes.js";
 
@@ -33,8 +35,10 @@ declare const fullApi: ApiFromModules<{
   comments: typeof comments;
   http: typeof http;
   interviews: typeof interviews;
+  mockSessions: typeof mockSessions;
   notifications: typeof notifications;
   questions: typeof questions;
+  scorecards: typeof scorecards;
   users: typeof users;
   votes: typeof votes;
 }>;

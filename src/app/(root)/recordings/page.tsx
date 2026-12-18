@@ -5,46 +5,47 @@ import RecordingCard from "@/components/RecordingCard";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import useGetCalls from "@/hooks/useGetCalls";
 import { CallRecording } from "@stream-io/video-react-sdk";
-import { useEffect, useState } from "react";
-import { Loader2Icon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, RefreshCw } from "lucide-react";
 
 function RecordingsPage() {
   const { calls, isLoading } = useGetCalls();
   const [recordings, setRecordings] = useState<CallRecording[]>([]);
   const [isFetchingRecordings, setIsFetchingRecordings] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const fetchRecordings = useCallback(async () => {
+    if (!calls) return;
+    setFetchError(null);
+    try {
+      setIsFetchingRecordings(true);
+      const callData = await Promise.all(calls.map((call) => call.queryRecordings()));
+      const allRecordings = callData.flatMap((call) => call.recordings);
+      setRecordings(allRecordings);
+    } catch (error) {
+      console.error("Error fetching recordings:", error);
+      setFetchError("Unable to load recordings right now. Please try again.");
+    } finally {
+      setIsFetchingRecordings(false);
+    }
+  }, [calls]);
 
   useEffect(() => {
-    const fetchRecordings = async () => {
-      if (!calls) return;
-
-      try {
-        setIsFetchingRecordings(true);
-        // Get recordings for each call
-        const callData = await Promise.all(calls.map((call) => call.queryRecordings()));
-        const allRecordings = callData.flatMap((call) => call.recordings);
-
-        setRecordings(allRecordings);
-      } catch (error) {
-        console.log("Error fetching recordings:", error);
-      } finally {
-        setIsFetchingRecordings(false);
-      }
-    };
-
     fetchRecordings();
-  }, [calls]);
+  }, [fetchRecordings]);
 
   if (isLoading || isFetchingRecordings) return <LoaderUI />;
 
   return (
     <div className="container max-w-7xl mx-auto py-10 px-4">
-      {/* HEADER SECTION */}
       <div className="glass-card p-6 sm:p-8 rounded-3xl border border-white/10 mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-surface text-xs font-mono text-indigo-400 mb-2 border border-indigo-500/20">
             <span>Archive & Review</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Call Recordings</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+            Call Recordings
+          </h1>
           <p className="text-sm text-slate-400 mt-1">
             Review previous technical interviews and playback recordings
           </p>
@@ -55,23 +56,37 @@ function RecordingsPage() {
         </div>
       </div>
 
-      {/* RECORDINGS GRID */}
-      <ScrollArea className="h-[calc(100vh-14rem)]">
-        {recordings.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 pb-6">
-            {recordings.map((r) => (
-              <RecordingCard key={r.end_time} recording={r} />
-            ))}
-          </div>
-        ) : (
-          <div className="glass-card rounded-3xl border border-white/10 p-12 flex flex-col items-center justify-center text-center gap-3">
-            <p className="text-lg font-bold text-white">No recordings available</p>
-            <p className="text-xs text-slate-400 max-w-sm">
-              Completed sessions with active cloud recording enabled will appear here automatically.
-            </p>
-          </div>
-        )}
-      </ScrollArea>
+      {fetchError ? (
+        <div className="glass-card rounded-3xl border border-rose-500/20 p-10 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
+          <p className="text-sm font-semibold text-white">{fetchError}</p>
+          <button
+            onClick={fetchRecordings}
+            className="glass-btn-secondary px-4 py-2 rounded-xl text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      ) : (
+        <ScrollArea className="h-[calc(100vh-14rem)]">
+          {recordings.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 pb-6">
+              {recordings.map((r, index) => (
+                <RecordingCard key={r.url || `${r.start_time}-${index}`} recording={r} />
+              ))}
+            </div>
+          ) : (
+            <div className="glass-card rounded-3xl border border-white/10 p-12 flex flex-col items-center justify-center text-center gap-3">
+              <p className="text-lg font-bold text-white">No recordings available</p>
+              <p className="text-xs text-slate-400 max-w-sm">
+                Completed sessions with active cloud recording enabled will appear here
+                automatically.
+              </p>
+            </div>
+          )}
+        </ScrollArea>
+      )}
     </div>
   );
 }

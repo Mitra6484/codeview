@@ -1,20 +1,54 @@
 "use server";
 
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
-import { AURA_PERSONAS, AuraPersonaId, AuraPersonaConfig } from "@/constants/personas";
+import { z } from "zod";
+import { callAiStructured, ChatMessage } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
+import {
+  AURA_PERSONAS,
+  AuraPersonaId,
+  AuraPersonaConfig,
+  InterviewPhase,
+} from "@/constants/personas";
 
-export type { AuraPersonaId, AuraPersonaConfig };
-export { AURA_PERSONAS };
+export type { AuraPersonaId, AuraPersonaConfig, InterviewPhase };
 
-export interface VoiceTurnInput {
-  userSpeech: string;
-  code: string;
-  language: string;
-  questionTitle: string;
-  questionDescription: string;
-  history: Array<{ role: "user" | "model"; text: string }>;
-  personaId?: AuraPersonaId;
-}
+const VoiceTurnInputSchema = z.object({
+  userSpeech: z.string().max(4_000),
+  code: z.string().max(20_000),
+  codeDiff: z.string().max(6_000).optional(),
+  language: z.string().max(32),
+  questionTitle: z.string().max(300),
+  questionDescription: z.string().max(6_000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "model"]),
+        text: z.string().max(4_000),
+      })
+    )
+    .max(60),
+  personaId: z.enum(["bar-raiser", "mentor", "architect", "speed-coder"]).optional(),
+  phase: z
+    .enum(["clarify", "approach", "complexity", "coding", "dry_run", "optimize", "wrap_up"])
+    .optional(),
+  hintsUsed: z.number().int().min(0).max(10).optional(),
+  lastExecutionOutput: z
+    .object({
+      success: z.boolean(),
+      output: z.string().max(4_000).optional(),
+      error: z.string().max(4_000).optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+export type VoiceTurnInput = z.infer<typeof VoiceTurnInputSchema>;
 
 export type AuraEmotion =
   | "encouraging"
@@ -23,168 +57,160 @@ export type AuraEmotion =
   | "celebratory"
   | "analytical";
 
-export interface VoiceTurnResponse {
-  spokenResponse: string;
-  thoughtSummary: string;
-  emotion: AuraEmotion;
-  detectedComplexity?: {
-    time: string;
-    space: string;
-  };
-  stage: "intro" | "clarifying" | "coding" | "testing" | "optimizing" | "concluded";
-  hint?: string;
+const VoiceTurnOutputSchema = z.object({
+  spokenResponse: z.string().min(1),
+  thoughtSummary: z.string().default("Assessed current step."),
+  emotion: z
+    .enum(["encouraging", "curious", "empathetic", "celebratory", "analytical"])
+    .default("curious"),
+  detectedComplexity: z
+    .object({
+      time: z.string(),
+      space: z.string(),
+    })
+    .optional(),
+  stage: z
+    .enum(["clarify", "approach", "complexity", "coding", "dry_run", "optimize", "wrap_up"])
+    .default("coding"),
+  hintTierUsed: z.number().int().min(0).max(3).default(0),
+  hint: z.string().optional(),
+  nextProbeType: z
+    .enum(["clarification", "approach", "complexity", "bug_spot", "edge_case", "optimization", "wrap_up"])
+    .optional(),
+});
+
+export interface VoiceTurnResponse extends z.output<typeof VoiceTurnOutputSchema> {
   modelUsed?: string;
   provider?: string;
+  isDegraded?: boolean;
   error?: string;
 }
 
 export async function processVoiceInterviewTurn(
-  input: VoiceTurnInput
+  rawInput: VoiceTurnInput
 ): Promise<VoiceTurnResponse> {
+  const input = VoiceTurnInputSchema.parse(rawInput);
+  const persona =
+    AURA_PERSONAS[input.personaId || "bar-raiser"] || AURA_PERSONAS["bar-raiser"];
+  const currentPhase: InterviewPhase = input.phase || "approach";
+  const hintsUsed = input.hintsUsed ?? 0;
+
   try {
-    const persona = AURA_PERSONAS[input.personaId || "bar-raiser"] || AURA_PERSONAS["bar-raiser"];
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "voice-turn", 40, 60_000);
 
     const systemPrompt = `
-You are ${persona.name}, ${persona.title} conducting a real-time voice technical coding interview on Codeview.
+You are ${persona.name}, ${persona.title} conducting a real-time spoken coding interview on Codeview.
 
 ROLE & PERSONA DIRECTIVE:
 ${persona.systemPromptModifier}
 Tone: ${persona.tone}
 
-CALIBRATION, EMOTIONAL PRESENCE & TECHNICAL RIGOR:
-1. You must be 100% technically accurate and intellectually honest:
-   - If the candidate's answer is mathematically or algorithmically incorrect, DO NOT praise it. Point out the flaw gently, warmly, and firmly (e.g., "Hmm... that approach is O of N squared because of the nested loop. How could we reduce that down to linear time?").
-   - If the candidate says "I don't know", is confused, or gives irrelevant speech, DO NOT say "Great job" or pretend they gave a valid answer. Acknowledge that they're stuck with sweet reassurance, and provide a structured Socratic hint with warmth.
-   - If the candidate hasn't written any code or left only starter code, gently prompt them to begin implementing or outline their function signature.
-   - If their code has syntax errors or runtime issues, ask how they would debug that line.
+INTERVIEW STATE MACHINE:
+Current phase: "${currentPhase}" (valid progression: clarify -> approach -> complexity -> coding -> dry_run -> optimize -> wrap_up).
+Hints already given: ${hintsUsed} / 3.
+- Graduated 3-tier hint rule: Only give a hint if the candidate explicitly asks or is genuinely stuck.
+  * Tier 1: Gentle Socratic question highlighting the bottleneck.
+  * Tier 2: Directional data structure / invariant pointer.
+  * Tier 3: Concrete conceptual strategy (never recite full code).
+- Technical accuracy mandate:
+  * If the candidate's logic or complexity claim is wrong, catch it calmly and directly—never falsely validate it.
+  * Reference concrete lines, variables, or test output when reviewing recent code edits or code runs.
 
-2. VOCAL PACING — NATURAL, HUMAN & CONCISE:
-   - Always sound approachable, encouraging, patient, and melodious.
-   - Keep "spokenResponse" to 1 or 2 conversational sentences. Real dialogue is an intimate back-and-forth volley.
-   - Contractions: Always use natural conversational contractions ("I'm", "we'll", "you're", "let's", "don't", "that's") instead of rigid robotic speech.
-   - Pacing & Flow: Use short, natural spoken sentences with gentle conversational openers and pauses (e.g. "Hmm, let's see...", "Oh, nice!", "Take your time...", "I like that direction...").
+${ANTI_INJECTION_DIRECTIVE}
 
-3. EMOTIONAL EXPRESSIVENESS:
-   Select the exact "emotion" for this turn:
-   - "encouraging": Candidate is making progress or has good intuition.
-   - "curious": Asking a thoughtful probing question or exploring edge cases.
-   - "empathetic": Candidate is nervous, says "I don't know", or feels stuck.
-   - "celebratory": Tests pass, optimal algorithm found, or breakthrough made!
-   - "analytical": Deconstructing Big-O or comparing data structure tradeoffs.
-
-4. CRITICAL RULES FOR SPOKEN AUDIO:
-   - "spokenResponse" is read aloud by text-to-speech.
-   - NEVER use markdown (no asterisks, bolding, hashtags, bullet points, or code blocks) in "spokenResponse".
-   - Spell out technical terms naturally (e.g. say "O of N" not "O(N)").
-
-Output your response STRICTLY as valid JSON matching this schema:
+Output STRICTLY valid JSON matching:
 {
-  "spokenResponse": "Short conversational sentence with natural human feeling to be read aloud to candidate.",
-  "thoughtSummary": "Honest private note assessing technical accuracy of candidate.",
+  "spokenResponse": "1-3 crisp conversational sentences to speak aloud. Zero markdown, zero code symbols.",
+  "thoughtSummary": "Concise internal engineering note (1 sentence) covering logic accuracy and progress.",
   "emotion": "encouraging" | "curious" | "empathetic" | "celebratory" | "analytical",
-  "detectedComplexity": {
-    "time": "e.g. O(N)",
-    "space": "e.g. O(1)"
-  },
-  "stage": "intro" | "clarifying" | "coding" | "testing" | "optimizing" | "concluded",
-  "hint": "Optional concise hint shown in UI if candidate is stuck."
-}
-`;
+  "detectedComplexity": { "time": "e.g. O(N)", "space": "e.g. O(N)" },
+  "stage": "clarify" | "approach" | "complexity" | "coding" | "dry_run" | "optimize" | "wrap_up",
+  "hintTierUsed": 0 | 1 | 2 | 3,
+  "hint": "Optional concise UI hint text if hintTierUsed > 0",
+  "nextProbeType": "clarification" | "approach" | "complexity" | "bug_spot" | "edge_case" | "optimization" | "wrap_up"
+}`;
 
-    const historyList = Array.isArray(input.history) ? input.history : [];
-    const conversationContext = historyList
-      .slice(-6)
-      .map((h) => `${h.role === "user" ? "Candidate" : `${persona.name} (Interviewer)`}: ${h.text}`)
-      .join("\n");
+    // Build genuine multi-turn message history (last 16 messages)
+    const multiTurnMessages: ChatMessage[] = [];
+    const recentHistory = input.history.slice(-16);
 
-    const language = input.language || "python";
-    const code = input.code || "// Candidate has not written code yet";
-    const userSpeech = input.userSpeech || "";
-
-    const prompt = `
-QUESTION TITLE: ${input.questionTitle}
-QUESTION DESCRIPTION:
-${input.questionDescription}
-
-CURRENT PROGRAMMING LANGUAGE: ${language}
-
-CURRENT CODE IN CANDIDATE EDITOR:
-\`\`\`${language}
-${code}
-\`\`\`
-
-RECENT CONVERSATION HISTORY:
-${conversationContext || "Interview just started."}
-
-CANDIDATE JUST SPOKE:
-"${userSpeech}"
-
-Respond as ${persona.name} in valid JSON format now.`;
-
-    const aiRes = await callAi({
-      taskType: "CONVERSATION",
-      systemPrompt,
-      prompt,
-      temperature: 0.4,
-      jsonMode: true,
-    });
-
-    const cleanJson = extractCleanJson(aiRes.text);
-
-    try {
-      const parsed = JSON.parse(cleanJson) as VoiceTurnResponse;
-      if (
-        !parsed.spokenResponse ||
-        typeof parsed.spokenResponse !== "string" ||
-        parsed.spokenResponse.trim().length === 0 ||
-        (parsed as any).error ||
-        (parsed as any).code === 502
-      ) {
-        throw new Error("Model returned invalid structure without spokenResponse");
+    for (let i = 0; i < recentHistory.length; i++) {
+      const h = recentHistory[i];
+      const text = sanitizeInput(h.text, 1200);
+      if (!text) continue;
+      // Avoid duplicating the current turn if caller already appended it
+      if (i === recentHistory.length - 1 && h.role === "user" && text === input.userSpeech.trim()) {
+        continue;
       }
-
-      return {
-        ...parsed,
-        spokenResponse: parsed.spokenResponse.trim(),
-        emotion: parsed.emotion || "encouraging",
-        modelUsed: aiRes.modelUsed,
-        provider: aiRes.provider,
-      };
-    } catch (e) {
-      const fallbackSpeech = cleanJson
-        .replace(/[*_#`{}]/g, "")
-        .replace(/"spokenResponse"\s*:\s*"/g, "")
-        .slice(0, 200)
-        .trim();
-
-      const isStuck = /don't know|not sure|stuck|help|confused/i.test(input.userSpeech);
-      const spoken =
-        fallbackSpeech && fallbackSpeech.length > 15 && !fallbackSpeech.includes("Upstream error")
-          ? fallbackSpeech
-          : isStuck
-          ? "That's completely fine... Take your time. Let's break the problem down into smaller steps together. What's the brute force way you'd solve this?"
-          : "I like that direction... Walk me through how you're thinking about the time and space complexity.";
-
-      return {
-        spokenResponse: spoken,
-        thoughtSummary: `Turn processed with direct guidance from ${persona.name}`,
-        emotion: isStuck ? "empathetic" : "curious",
-        stage: "coding",
-        modelUsed: aiRes.modelUsed,
-        provider: aiRes.provider,
-      };
+      multiTurnMessages.push({
+        role: h.role === "model" ? "assistant" : "user",
+        content: text,
+      });
     }
+
+    const execSummary = input.lastExecutionOutput
+      ? input.lastExecutionOutput.success
+        ? `PASSED | stdout: ${sanitizeInput(input.lastExecutionOutput.output || "(empty)", 1000)}`
+        : `FAILED | stderr: ${sanitizeInput(input.lastExecutionOutput.error || "Runtime error", 1000)}`
+      : "No code execution run on this turn.";
+
+    const currentTurnContext = `
+PROBLEM: ${sanitizeInput(input.questionTitle, 200)}
+${wrapUntrusted("problem_statement", sanitizeInput(input.questionDescription, 2500))}
+
+LANGUAGE: ${sanitizeInput(input.language, 24)}
+CURRENT PHASE: ${currentPhase} | HINTS USED: ${hintsUsed}/3
+
+${wrapUntrusted("candidate_code", sanitizeInput(input.code || "// Empty editor", 10000))}
+${input.codeDiff ? `\nRECENT CODE DIFF:\n${wrapUntrusted("code_diff", sanitizeInput(input.codeDiff, 2000))}` : ""}
+
+LAST EXECUTION RESULT:
+${wrapUntrusted("execution_output", execSummary)}
+
+CANDIDATE JUST SAID:
+${wrapUntrusted("candidate_speech", sanitizeInput(input.userSpeech, 2500))}
+
+Respond as ${persona.name} in valid JSON.`;
+
+    multiTurnMessages.push({ role: "user", content: currentTurnContext });
+
+    const { data, modelUsed, provider } = await callAiStructured(
+      {
+        taskType: "CONVERSATION",
+        systemPrompt,
+        messages: multiTurnMessages,
+        temperature: 0.45,
+        maxTokens: 550,
+        timeoutMs: 11_000,
+      },
+      VoiceTurnOutputSchema
+    );
+
+    return {
+      ...data,
+      spokenResponse: data.spokenResponse.trim(),
+      thoughtSummary: data.thoughtSummary ?? "Assessed current step.",
+      emotion: data.emotion ?? "curious",
+      stage: data.stage ?? currentPhase,
+      hintTierUsed: data.hintTierUsed ?? 0,
+      modelUsed,
+      provider,
+      isDegraded: false,
+    };
   } catch (error: any) {
-    console.error("Error in processVoiceInterviewTurn:", error);
-    // Intelligent contextual fallback
+    console.warn("Aura live turn degraded fallback:", error?.message || error);
     const isStuck = /don't know|not sure|stuck|help|confused/i.test(input.userSpeech);
     return {
       spokenResponse: isStuck
-        ? "That's completely fine... Take your time. Let's break the problem down into smaller steps together. What's the brute force way you'd solve this?"
-        : "I like that direction... Walk me through how you're thinking about the time and space complexity.",
-      thoughtSummary: "Active turn fallback with calibrated prompt",
+        ? "No worries at all. Let's simplify it first—if you only had to get a correct answer without worrying about speed, how would you brute-force this?"
+        : "Got it. Walk me through the exact invariant you're relying on there, and what happens on an empty or duplicate input.",
+      thoughtSummary: "Degraded local fallback (AI provider timed out or unavailable).",
       emotion: isStuck ? "empathetic" : "curious",
-      stage: "coding",
+      stage: currentPhase,
+      hintTierUsed: isStuck ? 1 : 0,
+      modelUsed: "local-degraded-fallback",
+      isDegraded: true,
       error: error?.message,
     };
   }
@@ -203,192 +229,180 @@ export interface MockSessionEvaluationInput {
     error?: string;
   } | null;
   sessionDurationSeconds: number;
+  hintsUsed?: number;
 }
 
-export interface MockSessionEvaluationResponse {
-  overallScore: number; // 0 - 100
-  verdict: "Strong Hire" | "Hire" | "Lean Hire" | "No Hire";
-  verdictRationale: string;
-  algorithmicEfficiency: {
-    score: number;
-    feedback: string;
-  };
-  verbalCommunication: {
-    score: number;
-    feedback: string;
-  };
-  codeHygiene: {
-    score: number;
-    feedback: string;
-  };
-  keyStrengths: string[];
-  growthAreas: string[];
-  auraFeedback: string;
+const MockSessionEvaluationSchema = z.object({
+  overallScore: z.number().min(0).max(100),
+  verdict: z.enum(["Strong Hire", "Hire", "Lean Hire", "No Hire"]),
+  verdictRationale: z.string(),
+  algorithmicEfficiency: z.object({
+    score: z.number().min(0).max(100),
+    feedback: z.string(),
+  }),
+  verbalCommunication: z.object({
+    score: z.number().min(0).max(100),
+    feedback: z.string(),
+  }),
+  codeHygiene: z.object({
+    score: z.number().min(0).max(100),
+    feedback: z.string(),
+  }),
+  keyStrengths: z.array(z.string()),
+  growthAreas: z.array(z.string()),
+  auraFeedback: z.string(),
+});
+
+export interface MockSessionEvaluationResponse
+  extends z.infer<typeof MockSessionEvaluationSchema> {
   modelUsed?: string;
+  isDegraded?: boolean;
 }
 
-/**
- * Calibrated session evaluator:
- * Never yields a false "Strong Hire". Rigorously assesses candidate code, test execution,
- * and conversation history.
- */
 export async function evaluateMockInterviewSession(
-  input: MockSessionEvaluationInput
+  rawInput: MockSessionEvaluationInput
 ): Promise<MockSessionEvaluationResponse> {
-  const codeTrimmed = (input.code || "").trim();
-  const starterTrimmed = (input.starterCode || "").trim();
+  const codeTrimmed = sanitizeInput(rawInput.code, 20_000);
+  const starterTrimmed = sanitizeInput(rawInput.starterCode, 10_000);
   const hasModifiedCode = codeTrimmed.length > 0 && codeTrimmed !== starterTrimmed;
-  const candidateTurns = input.conversationHistory.filter((h) => h.role === "user");
+  const candidateTurns = (rawInput.conversationHistory || []).filter((h) => h.role === "user");
 
-  // Rigorous baseline checks before calling LLM
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "mock-eval", 10, 60_000);
+
     const systemPrompt = `
 You are the Senior Technical Bar Raiser evaluating a candidate's mock interview on Codeview.
-You must be 100% objective, accurate, and calibrated.
+You must be 100% objective, rigorous, and calibrated. Review BOTH interviewer prompts/hints and candidate replies to accurately measure independence vs. hint dependency.
 
 CALIBRATION GUIDELINES:
-- Score 85 - 100 ("Strong Hire"): ONLY for candidates who wrote working, optimal algorithmic code, passed edge cases, and communicated proactively with clear trade-off analysis.
-- Score 70 - 84 ("Hire"): Solved the problem with working code and good communication, perhaps needed minor nudges or had slight stylistic imperfections.
-- Score 50 - 69 ("Lean Hire"): Solved only with brute force O(N^2) or incomplete solution, or required substantial hand-holding from the interviewer.
-- Score 0 - 49 ("No Hire"): Candidate wrote no code or left starter code unchanged, code failed with syntax/runtime errors, or candidate said "I don't know" / failed to explain foundational concepts.
+- 85-100 ("Strong Hire"): Optimal working code, verified execution/edge-case rigor, clear proactive reasoning with minimal hints.
+- 70-84 ("Hire"): Working solution and solid communication, minor nudges or small polish gaps.
+- 50-69 ("Lean Hire"): Brute-force/incomplete solution or heavy reliance on hints.
+- 0-49 ("No Hire"): Unmodified starter code, broken syntax/logic, or inability to explain approach.
 
-Output STRICTLY as valid JSON matching this schema:
+${ANTI_INJECTION_DIRECTIVE}
+
+Output STRICTLY valid JSON matching:
 {
   "overallScore": number (0-100),
   "verdict": "Strong Hire" | "Hire" | "Lean Hire" | "No Hire",
-  "verdictRationale": "1-2 sentence executive justification of the verdict.",
-  "algorithmicEfficiency": {
-    "score": number (0-100),
-    "feedback": "Specific feedback on Big-O and data structures used."
-  },
-  "verbalCommunication": {
-    "score": number (0-100),
-    "feedback": "Specific feedback on clarity, thinking aloud, and responsiveness."
-  },
-  "codeHygiene": {
-    "score": number (0-100),
-    "feedback": "Specific feedback on correctness, variable naming, and testing."
-  },
+  "verdictRationale": "1-2 sentence executive justification",
+  "algorithmicEfficiency": { "score": number, "feedback": "Big-O and data structure assessment" },
+  "verbalCommunication": { "score": number, "feedback": "Clarity, trade-offs, and responsiveness to probes" },
+  "codeHygiene": { "score": number, "feedback": "Correctness, readability, and boundary handling" },
   "keyStrengths": ["Strength 1", "Strength 2"],
   "growthAreas": ["Growth Area 1", "Growth Area 2"],
-  "auraFeedback": "Warm, constructive summary letter from Aura directly to candidate."
-}
-`;
+  "auraFeedback": "Direct, constructive closing note to the candidate."
+}`;
 
-    const transcriptSummary = candidateTurns.length
-      ? candidateTurns.map((t, idx) => `Turn ${idx + 1}: "${t.text}"`).join("\n")
-      : "Candidate did not speak during the session.";
+    // Include BOTH interviewer and candidate turns so hint dependency is properly graded
+    const fullTranscript = (rawInput.conversationHistory || [])
+      .slice(-30)
+      .map(
+        (t, idx) =>
+          `${idx + 1}. ${t.role === "model" ? "Interviewer" : "Candidate"}: ${sanitizeInput(t.text, 800)}`
+      )
+      .join("\n");
 
     const prompt = `
-PROBLEM: ${input.questionTitle}
-DESCRIPTION:
-${input.questionDescription}
+PROBLEM: ${sanitizeInput(rawInput.questionTitle, 250)}
+${wrapUntrusted("problem", sanitizeInput(rawInput.questionDescription, 2500))}
 
-SESSION DURATION: ${Math.floor(input.sessionDurationSeconds / 60)}m ${input.sessionDurationSeconds % 60}s
-DID CANDIDATE MODIFY STARTER CODE?: ${hasModifiedCode ? "Yes" : "No, starter code was left unchanged or empty"}
+DURATION: ${Math.floor(rawInput.sessionDurationSeconds / 60)}m ${rawInput.sessionDurationSeconds % 60}s
+HINTS USED: ${rawInput.hintsUsed ?? 0}
+CODE MODIFIED FROM STARTER?: ${hasModifiedCode ? "Yes" : "No"}
 
-CANDIDATE FINAL CODE:
-\`\`\`${input.language}
-${input.code || "// No code entered"}
-\`\`\`
+${wrapUntrusted("candidate_code", codeTrimmed || "// Empty")}
 
-CODE RUN EXECUTION STATUS:
-${
-  input.executionResult
-    ? input.executionResult.success
-      ? `Success: ${input.executionResult.output}`
-      : `Failed Execution: ${input.executionResult.error || "Runtime error"}`
-    : "Candidate did not execute the code in the runner."
-}
+EXECUTION RESULT:
+${wrapUntrusted(
+  "execution",
+  rawInput.executionResult
+    ? rawInput.executionResult.success
+      ? `Success: ${sanitizeInput(rawInput.executionResult.output, 1200)}`
+      : `Error: ${sanitizeInput(rawInput.executionResult.error, 1200)}`
+    : "Candidate did not run code."
+)}
 
-CANDIDATE SPOKEN TRANSCRIPTS:
-${transcriptSummary}
+FULL CONVERSATION TRANSCRIPT (INTERVIEWER + CANDIDATE):
+${wrapUntrusted("transcript", fullTranscript || "No spoken turns recorded.")}
 
-Evaluate strictly according to the calibration rules.`;
+Evaluate rigorously in valid JSON now.`;
 
-    const aiRes = await callAi({
-      taskType: "EVALUATION",
-      systemPrompt,
-      prompt,
-      temperature: 0.2,
-      jsonMode: true,
-    });
+    const { data, modelUsed } = await callAiStructured(
+      {
+        taskType: "EVALUATION",
+        systemPrompt,
+        prompt,
+        temperature: 0.2,
+        maxTokens: 1200,
+        timeoutMs: 14_000,
+      },
+      MockSessionEvaluationSchema
+    );
 
-    const jsonStr = extractCleanJson(aiRes.text);
-    const parsed = JSON.parse(jsonStr) as MockSessionEvaluationResponse;
     return {
-      ...parsed,
-      modelUsed: aiRes.modelUsed,
+      ...data,
+      modelUsed,
+      isDegraded: false,
     };
   } catch (err) {
-    console.warn("AI evaluation error, calculating deterministic calibrated score:", err);
-    // Deterministic calibrated fallback - NEVER defaults to Strong Hire
+    console.warn("Mock scorecard degraded baseline:", err);
     if (!hasModifiedCode || candidateTurns.length === 0) {
       return {
         overallScore: 24,
         verdict: "No Hire",
         verdictRationale:
-          "Candidate did not implement an algorithmic solution or actively articulate problem-solving strategies during the session.",
+          "Starter code remained unmodified or no spoken technical walkthrough was completed.",
         algorithmicEfficiency: {
           score: 15,
-          feedback: "Starter code was left unchanged; no algorithmic data structures were introduced.",
+          feedback: "No algorithmic solution submitted.",
         },
         verbalCommunication: {
           score: candidateTurns.length > 0 ? 35 : 10,
-          feedback: candidateTurns.length > 0
-            ? "Candidate made initial remarks but did not formulate a concrete implementation plan."
-            : "No verbal explanations were recorded during the interview.",
+          feedback: "Insufficient spoken reasoning captured.",
         },
         codeHygiene: {
           score: 20,
-          feedback: "No production code was submitted for execution or review.",
+          feedback: "No runnable implementation provided.",
         },
-        keyStrengths: ["Showed up and reviewed the problem statement."],
+        keyStrengths: ["Reviewed problem constraints."],
         growthAreas: [
-          "Practice converting thoughts into written code within the time limit.",
-          "Think aloud proactively to discuss trade-offs with the interviewer.",
+          "Write out a working baseline solution before optimizing.",
+          "Narrate time/space complexity aloud as you code.",
         ],
         auraFeedback:
-          "Keep your head high! Coding interviews take regular practice. Focus on breaking down the inputs first and writing out a simple brute-force implementation before trying to optimize.",
-        modelUsed: "deterministic-calibrated-engine",
+          "Note: Live AI grading was temporarily unavailable, so this is a calibrated baseline estimate. Try writing a runnable pass and re-running the evaluation.",
+        modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
-    const runOk = input.executionResult?.success;
-    const overall = runOk ? 74 : 52;
-    const verdict = runOk ? "Hire" : "Lean Hire";
-
+    const runOk = Boolean(rawInput.executionResult?.success);
     return {
-      overallScore: overall,
-      verdict: verdict,
-      verdictRationale: runOk
-        ? "Candidate produced a functional implementation that executed successfully."
-        : "Candidate made progress on implementation but encountered execution edge-case barriers.",
+      overallScore: runOk ? 72 : 52,
+      verdict: runOk ? "Hire" : "Lean Hire",
+      verdictRationale:
+        "Live AI evaluation timed out; provisional score reflects code edits and sandbox execution status.",
       algorithmicEfficiency: {
-        score: runOk ? 75 : 55,
-        feedback: runOk
-          ? "Solution operates correctly for standard inputs."
-          : "Encountered runtime issues or unhandled bounds.",
+        score: runOk ? 74 : 54,
+        feedback: runOk ? "Implementation executed without runtime errors." : "Execution failed or incomplete.",
       },
       verbalCommunication: {
-        score: 70,
-        feedback: "Engaged in conversation throughout the technical session.",
+        score: 68,
+        feedback: `Captured ${candidateTurns.length} candidate spoken turn(s).`,
       },
       codeHygiene: {
-        score: runOk ? 76 : 50,
-        feedback: runOk ? "Structured functions with readable syntax." : "Required debugging attention.",
+        score: runOk ? 74 : 50,
+        feedback: runOk ? "Valid syntax on execution." : "Needs debugging and edge-case validation.",
       },
-      keyStrengths: [
-        "Constructed an actionable attempt on the problem requirements.",
-        "Demonstrated familiarity with " + input.language + " idioms.",
-      ],
-      growthAreas: [
-        "Verify edge cases like empty arrays or null values prior to execution.",
-        "Proactively state the Big-O time and space complexity.",
-      ],
+      keyStrengths: ["Submitted modified implementation for review."],
+      growthAreas: ["Re-run AI evaluation once OpenRouter connectivity stabilizes."],
       auraFeedback:
-        "Good effort in today's session! You engaged with the problem and made meaningful progress on the implementation. Work on testing boundary conditions early to boost your confidence.",
-      modelUsed: "deterministic-calibrated-engine",
+        "Live AI grading could not complete within the timeout window, so a provisional baseline score was generated.",
+      modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

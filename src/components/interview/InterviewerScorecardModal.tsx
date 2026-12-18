@@ -63,6 +63,7 @@ export default function InterviewerScorecardModal({
   const { user } = useUser();
   const addComment = useMutation(api.comments.addComment);
   const addVote = useMutation(api.votes.addVote);
+  const saveScorecard = useMutation(api.scorecards.saveScorecard);
   const [isLoading, setIsLoading] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
   const [scorecard, setScorecard] = useState<ExecutiveScorecardResponse | null>(null);
@@ -87,7 +88,11 @@ export default function InterviewerScorecardModal({
       });
 
       setScorecard(res);
-      toast.success("Veritas Scorecard generated!");
+      if (res.isDegraded) {
+        toast("Veritas AI timed out — generated provisional baseline scorecard.", { icon: "⚠️" });
+      } else {
+        toast.success("Veritas Scorecard generated!");
+      }
     } catch (e) {
       console.error("Failed to generate scorecard", e);
       toast.error("Failed to synthesize scorecard. Please try again.");
@@ -115,10 +120,17 @@ ${scorecard.growthAreas?.map((g) => `• ${g}`).join("\n")}
 ${scorecard.candidateFeedbackLetter || "N/A"}`;
 
         try {
+          await saveScorecard({
+            interviewId,
+            verdict: scorecard.verdict,
+            overallScore: scorecard.overallScore,
+            payload: JSON.stringify(scorecard),
+            modelUsed: scorecard.modelUsed || "openrouter",
+          });
+
           await addComment({
             interviewId,
             content: summaryText,
-            userId: user?.id || "interviewer",
             rating: Math.max(1, Math.min(5, Math.round(scorecard.overallScore / 20))),
           });
 
@@ -129,11 +141,10 @@ ${scorecard.candidateFeedbackLetter || "N/A"}`;
 
           await addVote({
             interviewId,
-            userId: user?.id || "interviewer",
             vote: voteVerdict,
           });
         } catch (dbErr) {
-          console.warn("Could not save to comments/votes table, continuing:", dbErr);
+          console.warn("Could not save scorecard/vote to Convex, continuing:", dbErr);
         }
 
         // Cache locally for offline preview & immediate review

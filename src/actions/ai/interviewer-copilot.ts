@@ -1,108 +1,109 @@
 "use server";
 
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
+import { z } from "zod";
+import { callAiStructured } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
 
-export interface CopilotInput {
-  code: string;
-  language: string;
-  questionTitle: string;
-  questionDescription: string;
-  candidateName?: string;
-}
+const CopilotInputSchema = z.object({
+  code: z.string().max(20_000),
+  language: z.string().max(32),
+  questionTitle: z.string().max(300),
+  questionDescription: z.string().max(6_000),
+  candidateName: z.string().max(150).optional(),
+});
 
-export interface CopilotResponse {
-  detectedComplexity: {
-    time: string;
-    space: string;
-    isOptimal: boolean;
-    note: string;
-  };
-  codeQualityScore: number; // 0 - 100
-  potentialBugs: string[];
-  followUpQuestions: Array<{
-    category: "Optimization" | "Edge Cases" | "Scalability" | "Trade-offs";
-    question: string;
-    whyAsk: string;
-  }>;
-  tieredHints: {
-    level1_nudge: string;
-    level2_structural: string;
-    level3_algorithmic: string;
-  };
+export type CopilotInput = z.infer<typeof CopilotInputSchema>;
+
+const CopilotOutputSchema = z.object({
+  detectedComplexity: z.object({
+    time: z.string(),
+    space: z.string(),
+    isOptimal: z.boolean(),
+    note: z.string(),
+  }),
+  codeQualityScore: z.number().min(0).max(100),
+  potentialBugs: z.array(z.string()),
+  followUpQuestions: z.array(
+    z.object({
+      category: z.enum(["Optimization", "Edge Cases", "Scalability", "Trade-offs"]),
+      question: z.string(),
+      whyAsk: z.string(),
+    })
+  ),
+  tieredHints: z.object({
+    level1_nudge: z.string(),
+    level2_structural: z.string(),
+    level3_algorithmic: z.string(),
+  }),
+});
+
+export type CopilotResponse = z.infer<typeof CopilotOutputSchema> & {
   modelUsed?: string;
-}
+  isDegraded?: boolean;
+};
 
 export async function generateInterviewerCopilot(
-  input: CopilotInput
+  rawInput: CopilotInput
 ): Promise<CopilotResponse> {
+  const input = CopilotInputSchema.parse(rawInput);
+
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "copilot", 25, 60_000);
+
     const systemPrompt = `
-You are Nexus, an elite Principal Staff Engineer and Technical Interview Co-Pilot assisting a human interviewer in real time during a coding interview on Codeview.
+You are Nexus, an elite Principal Staff Engineer assisting a human interviewer in real time during a live coding interview on Codeview.
 
-CALIBRATION & ACCURACY MANDATE:
-- You must assess candidate code with 100% technical fidelity.
-- If the candidate has only written starter code or a stub, codeQualityScore MUST be between 10-25, detectedComplexity.time MUST be "Incomplete / Stub", and isOptimal MUST be false.
-- If code contains nested loops comparing elements, time MUST be "O(N^2)" and isOptimal MUST be false.
-- If code has syntax errors or missing returns, explicitly list them in potentialBugs.
-- Only award codeQualityScore > 85 if the code is optimal, defensively handles edge cases, and uses idiomatic conventions.
+CALIBRATION RULES:
+- Starter code or stub (< 40 meaningful chars / pass / TODO): codeQualityScore MUST be 10-25, detectedComplexity.time MUST be "Incomplete / Stub", isOptimal MUST be false.
+- Nested loops over input collections: time MUST be "O(N^2)" and isOptimal MUST be false unless inherently quadratic.
+- List any concrete bugs, off-by-one indexing, unhandled nulls, or missing returns in potentialBugs.
 
-Output your evaluation STRICTLY as valid JSON matching this schema:
+${ANTI_INJECTION_DIRECTIVE}
+
+Output STRICTLY valid JSON:
 {
-  "detectedComplexity": {
-    "time": "e.g. O(N^2) or O(N log N) or O(N)",
-    "space": "e.g. O(1) or O(N)",
-    "isOptimal": boolean,
-    "note": "Short 1-sentence note explaining the Big-O"
-  },
+  "detectedComplexity": { "time": "string", "space": "string", "isOptimal": boolean, "note": "1-sentence Big-O note" },
   "codeQualityScore": number (0-100),
-  "potentialBugs": [
-    "Short description of any bugs, off-by-one errors, or unhandled null/empty inputs"
-  ],
-  "followUpQuestions": [
-    {
-      "category": "Optimization" | "Edge Cases" | "Scalability" | "Trade-offs",
-      "question": "The exact question the interviewer should ask aloud",
-      "whyAsk": "Why this question tests candidate depth"
-    }
-  ],
-  "tieredHints": {
-    "level1_nudge": "Gentle verbal nudge that guides candidate attention to the right area",
-    "level2_structural": "Intermediate hint pointing toward the ideal data structure or loop structure",
-    "level3_algorithmic": "Direct conceptual hint explaining the optimal vector without writing code"
-  }
-}
-`;
+  "potentialBugs": ["bug or edge-case string"],
+  "followUpQuestions": [{ "category": "Optimization" | "Edge Cases" | "Scalability" | "Trade-offs", "question": "string", "whyAsk": "string" }],
+  "tieredHints": { "level1_nudge": "string", "level2_structural": "string", "level3_algorithmic": "string" }
+}`;
 
     const prompt = `
-INTERVIEW PROBLEM: ${input.questionTitle}
-PROBLEM REQUIREMENTS:
-${input.questionDescription}
+INTERVIEW PROBLEM: ${sanitizeInput(input.questionTitle, 250)}
+${wrapUntrusted("problem", sanitizeInput(input.questionDescription, 3000))}
+LANGUAGE: ${sanitizeInput(input.language, 24)}
 
-PROGRAMMING LANGUAGE: ${input.language}
+${wrapUntrusted("candidate_code", sanitizeInput(input.code || "// No code written yet", 15000))}
 
-CURRENT CODE IN CANDIDATE EDITOR:
-\`\`\`${input.language}
-${input.code || "// Candidate has not written code yet."}
-\`\`\`
+Generate the interviewer co-pilot telemetry in valid JSON.`;
 
-Generate a high-signal, calibrated co-pilot evaluation for the interviewer in JSON.`;
+    const { data, modelUsed } = await callAiStructured(
+      {
+        taskType: "CODING",
+        systemPrompt,
+        prompt,
+        temperature: 0.2,
+        maxTokens: 900,
+        timeoutMs: 11_000,
+      },
+      CopilotOutputSchema
+    );
 
-    const aiRes = await callAi({
-      taskType: "CODING",
-      systemPrompt,
-      prompt,
-      temperature: 0.2,
-      jsonMode: true,
-    });
-
-    const jsonStr = extractCleanJson(aiRes.text);
-    const parsed = JSON.parse(jsonStr) as CopilotResponse;
     return {
-      ...parsed,
-      modelUsed: aiRes.modelUsed,
+      ...data,
+      modelUsed,
+      isDegraded: false,
     };
-  } catch (error: any) {
-    console.warn("Nexus copilot fallback activated, computing calibrated code metrics:", error);
+  } catch (error) {
+    console.warn("Nexus copilot degraded baseline:", error);
     const code = (input.code || "").trim();
     const isStub = code.length < 50 || /pass|write your solution/i.test(code);
     const hasNestedLoops = /(for|while)[\s\S]{1,120}(for|while)/.test(code);
@@ -120,16 +121,17 @@ Generate a high-signal, calibrated co-pilot evaluation for the interviewer in JS
         followUpQuestions: [
           {
             category: "Trade-offs",
-            question: "Before writing the code, what data structures are you considering?",
-            whyAsk: "Ensures candidate formulates an algorithm before typing.",
+            question: "Before typing, what data structure are you planning to use?",
+            whyAsk: "Confirms clear algorithmic thinking upfront.",
           },
         ],
         tieredHints: {
-          level1_nudge: "Start by writing out the brute force approach in pseudo-code.",
-          level2_structural: "Identify what values need to be looked up frequently.",
-          level3_algorithmic: "Consider using an auxiliary hash structure to store elements as you iterate.",
+          level1_nudge: "Outline the brute-force steps first.",
+          level2_structural: "Identify what value needs repeated lookup.",
+          level3_algorithmic: "Consider tracking visited values in a hash map.",
         },
         modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
@@ -139,48 +141,50 @@ Generate a high-signal, calibrated co-pilot evaluation for the interviewer in JS
           time: "O(N^2)",
           space: "O(1)",
           isOptimal: false,
-          note: "Nested iteration detected; quadratic time complexity will bottleneck at scale.",
+          note: "Nested loop structure detected; quadratic scaling at large N.",
         },
-        codeQualityScore: 62,
-        potentialBugs: ["Potential performance timeout on large inputs due to O(N^2) complexity."],
+        codeQualityScore: 60,
+        potentialBugs: ["Verify performance under upper input constraints."],
         followUpQuestions: [
           {
             category: "Optimization",
-            question: "Can we trade a bit of memory to avoid the inner loop lookup?",
-            whyAsk: "Checks if candidate understands space-time trade-offs.",
+            question: "Can we trade O(N) auxiliary memory to remove the inner loop?",
+            whyAsk: "Probes space-time trade-off awareness.",
           },
         ],
         tieredHints: {
-          level1_nudge: "Look at the inner loop: what is it searching for on each pass?",
-          level2_structural: "Could a hash map give you instant constant-time lookups?",
-          level3_algorithmic: "Store past visited items in a map and query for the target complement.",
+          level1_nudge: "Look at what the inner loop checks each pass.",
+          level2_structural: "Could an O(1) lookup structure replace that scan?",
+          level3_algorithmic: "Cache previously seen entries in a hash map.",
         },
         modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
     return {
       detectedComplexity: {
-        time: "O(N)",
-        space: "O(N)",
-        isOptimal: true,
-        note: "Single-pass algorithm with linear auxiliary structure.",
+        time: "Unverified (Degraded)",
+        space: "Unverified",
+        isOptimal: false,
+        note: "Live AI AST evaluation unavailable; inspect complexity manually.",
       },
-      codeQualityScore: 82,
-      potentialBugs: ["Verify behavior when input array contains negative numbers or duplicates."],
+      codeQualityScore: 65,
+      potentialBugs: ["Live AI analysis unavailable; verify null/empty edge cases manually."],
       followUpQuestions: [
         {
           category: "Edge Cases",
-          question: "How does your implementation behave if no valid solution exists in the input?",
-          whyAsk: "Verifies defensive programming against invalid inputs.",
+          question: "How does your function behave on empty or duplicate inputs?",
+          whyAsk: "Validates defensive bounds handling.",
         },
       ],
       tieredHints: {
-        level1_nudge: "Test with boundary constraints like an empty array or single item.",
-        level2_structural: "Add defensive guards at the start of your function.",
-        level3_algorithmic: "Return null or throw an appropriate exception if requirements are unmet.",
+        level1_nudge: "Walk through a minimal boundary case step by step.",
+        level2_structural: "Verify loop termination and return value invariants.",
+        level3_algorithmic: "Check asymptotic time and auxiliary memory bounds.",
       },
       modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

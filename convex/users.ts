@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 
 export const syncUser = mutation({
   args: {
@@ -9,17 +9,69 @@ export const syncUser = mutation({
     image: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+    if (args.clerkId !== identity.subject) {
+      throw new Error("Forbidden: clerkId mismatch");
+    }
+
     const existingUser = await ctx.db
       .query("users")
-      .filter((q) => q.eq(q.field("clerkId"), args.clerkId))
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
       .first();
 
-    if (existingUser) return;
+    if (existingUser) return existingUser._id;
+
+    return await ctx.db.insert("users", {
+      name: args.name,
+      email: args.email,
+      clerkId: identity.subject,
+      image: args.image,
+      role: "candidate",
+    });
+  },
+});
+
+export const upsertUserFromWebhook = internalMutation({
+  args: {
+    name: v.string(),
+    email: v.string(),
+    clerkId: v.string(),
+    image: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const existingUser = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .first();
+
+    if (existingUser) {
+      await ctx.db.patch(existingUser._id, {
+        name: args.name || existingUser.name,
+        email: args.email || existingUser.email,
+        image: args.image ?? existingUser.image,
+      });
+      return existingUser._id;
+    }
 
     return await ctx.db.insert("users", {
       ...args,
       role: "candidate",
     });
+  },
+});
+
+export const deleteUserFromWebhook = internalMutation({
+  args: { clerkId: v.string() },
+  handler: async (ctx, args) => {
+    const existingUser = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .first();
+
+    if (existingUser) {
+      await ctx.db.delete(existingUser._id);
+    }
   },
 });
 
@@ -52,7 +104,7 @@ export const updateUserRole = mutation({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) return;
+    if (!identity) throw new Error("Unauthorized");
 
     const user = await ctx.db
       .query("users")

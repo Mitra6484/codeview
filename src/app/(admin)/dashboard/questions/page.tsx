@@ -1,19 +1,57 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { useQuery } from "convex/react"
 import { api } from "../../../../../convex/_generated/api"
 import LoaderUI from "@/components/LoaderUI"
 import { Button } from "@/components/ui/button"
-import { PlusIcon, Sparkles } from "lucide-react"
+import { PlusIcon, ShieldCheck, Sparkles } from "lucide-react"
 import QuestionsList from "@/components/questions/QuestionsList"
 import AddQuestionDialog from "@/components/questions/AddQuestionDialog"
 import AiQuestionGeneratorModal from "@/components/questions/AiQuestionGeneratorModal"
+import { useUserRole } from "@/hooks/useUserRole"
 
 export default function QuestionsPage() {
+  const { isInterviewer, isMounted, isLoading, switchRole } = useUserRole()
   const questions = useQuery(api.questions.getAllQuestions)
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [isAiGeneratorOpen, setIsAiGeneratorOpen] = useState(false)
+
+  if (!isMounted || isLoading) return <LoaderUI />
+
+  if (!isInterviewer) {
+    return (
+      <div className="container mx-auto py-16 px-4 max-w-2xl text-center">
+        <div className="glass-card rounded-3xl border border-white/10 p-8 sm:p-12 space-y-6 shadow-2xl">
+          <div className="w-16 h-16 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 text-indigo-400 mx-auto flex items-center justify-center">
+            <ShieldCheck className="h-8 w-8" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-extrabold text-white">Interviewer Access Required</h1>
+            <p className="text-sm text-slate-400 max-w-md mx-auto">
+              Switch to Interviewer Mode to curate coding challenges and generate new bank items.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              onClick={() => switchRole("interviewer")}
+              className="w-full sm:w-auto glass-btn-primary px-6 py-3 rounded-xl text-sm font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Switch to Interviewer Mode</span>
+            </button>
+            <Link
+              href="/"
+              className="w-full sm:w-auto glass-btn-secondary px-5 py-3 rounded-xl text-sm font-medium text-slate-300 hover:text-white border border-white/10"
+            >
+              Return Home
+            </Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   if (questions === undefined) return <LoaderUI />
 

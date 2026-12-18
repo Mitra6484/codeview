@@ -21,6 +21,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { startOfToday } from "date-fns";
 import UserInfo from "@/components/UserInfo";
 import { Loader2Icon, XIcon, PencilIcon, Trash2Icon, ShieldCheck, Calendar as CalendarIconLucide } from "lucide-react";
 import { Calendar } from "@/components/ui/calendar";
@@ -28,7 +39,6 @@ import { TIME_SLOTS } from "@/constants";
 import MeetingCard from "@/components/MeetingCard";
 import { Id } from "../../../../convex/_generated/dataModel";
 import { motion, AnimatePresence } from "framer-motion";
-import PageTransition from "@/components/PageTransition";
 import { useUserRole } from "@/hooks/useUserRole";
 
 function InterviewScheduleUI() {
@@ -39,8 +49,10 @@ function InterviewScheduleUI() {
   const [isCreating, setIsCreating] = useState(false);
   const [editingInterview, setEditingInterview] = useState<Id<"interviews"> | null>(null);
   const [isDeleting, setIsDeleting] = useState<Id<"interviews"> | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<Id<"interviews"> | null>(null);
 
-  const interviews = useQuery(api.interviews.getAllInterviews) ?? [];
+  const rawInterviews = useQuery(api.interviews.getAllInterviews);
+  const interviews = rawInterviews ?? [];
   const users = useQuery(api.users.getUsers) ?? [];
   const scheduleInterview = useMutation(api.interviews.scheduleInterview);
   const updateInterview = useMutation(api.interviews.updateInterview);
@@ -118,6 +130,10 @@ function InterviewScheduleUI() {
       toast.error("Please sign in to schedule an interview");
       return;
     }
+    if (!formData.title.trim()) {
+      toast.error("Please enter an interview title");
+      return;
+    }
     if (!formData.candidateId) {
       toast.error("Please select a candidate for this interview");
       return;
@@ -180,7 +196,7 @@ function InterviewScheduleUI() {
         }
   
         await scheduleInterview({
-          title,
+          title: title.trim(),
           description,
           startTime: meetingDate.getTime(),
           status: "scheduled",
@@ -190,10 +206,6 @@ function InterviewScheduleUI() {
         });
         toast.success("Interview scheduled successfully!");
       }
-    } catch (error) {
-      toast.error(editingInterview ? "Failed to update interview" : "Failed to schedule interview");
-    } finally {
-      setIsCreating(false);
       setOpen(false);
       setEditingInterview(null);
       setFormData({
@@ -204,6 +216,10 @@ function InterviewScheduleUI() {
         candidateId: "",
         interviewerIds: user?.id ? [user.id] : [],
       });
+    } catch (error) {
+      toast.error(editingInterview ? "Failed to update interview" : "Failed to schedule interview");
+    } finally {
+      setIsCreating(false);
     }
   };
 
@@ -254,7 +270,6 @@ function InterviewScheduleUI() {
   });
 
   return (
-    <PageTransition>
       <div className="container max-w-7xl mx-auto py-10 px-4 space-y-8">
         {isCandidate && (
           <div className="glass-card p-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
@@ -401,7 +416,7 @@ function InterviewScheduleUI() {
                       mode="single"
                       selected={formData.date}
                       onSelect={(date) => date && setFormData({ ...formData, date })}
-                      disabled={(date) => date < new Date()}
+                      disabled={(date) => date < startOfToday()}
                       className="rounded-2xl border border-white/10 glass-surface p-3"
                     />
                   </div>
@@ -477,7 +492,7 @@ function InterviewScheduleUI() {
 
         {/* LOADING STATE & MEETING CARDS */}
         <AnimatePresence mode="wait">
-          {!filteredInterviews ? (
+          {rawInterviews === undefined ? (
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -505,10 +520,11 @@ function InterviewScheduleUI() {
                       className="relative group"
                     >
                       <MeetingCard interview={interview} />
-                      <div className="absolute top-3 right-3 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-all duration-200 ease-in-out transform translate-y-1 group-hover:translate-y-0">
+                      <div className="absolute top-3 right-3 flex gap-1.5 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 ease-in-out">
                         {interview.status === "scheduled" && (
                           <button
                             onClick={() => handleEdit(interview)}
+                            aria-label={`Edit ${interview.title}`}
                             className="glass-btn-secondary px-2.5 py-1 text-xs rounded-lg text-slate-200 hover:text-white flex items-center gap-1 cursor-pointer shadow-md"
                           >
                             <PencilIcon className="h-3 w-3" />
@@ -517,10 +533,11 @@ function InterviewScheduleUI() {
                         )}
                         {interview.interviewerIds.includes(user?.id || "") && (
                           <button
-                            onClick={() => handleDelete(interview._id)}
+                            onClick={() => setPendingDeleteId(interview._id)}
                             disabled={isDeleting === interview._id}
                             className="bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 rounded-lg p-1.5 cursor-pointer transition-all shadow-md disabled:opacity-50"
                             title="Delete Interview"
+                            aria-label={`Delete ${interview.title}`}
                           >
                             {isDeleting === interview._id ? (
                               <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
@@ -552,8 +569,40 @@ function InterviewScheduleUI() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Delete Confirmation Dialog */}
+        <AlertDialog
+          open={pendingDeleteId !== null}
+          onOpenChange={(openState) => {
+            if (!openState) setPendingDeleteId(null);
+          }}
+        >
+          <AlertDialogContent className="glass-modal border-white/15 text-white">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete scheduled interview?</AlertDialogTitle>
+              <AlertDialogDescription className="text-slate-400">
+                This will permanently remove the interview, comments, votes, and scorecard records.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel className="glass-btn-secondary border-white/15 text-slate-300">
+                Cancel
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  if (pendingDeleteId) {
+                    handleDelete(pendingDeleteId);
+                    setPendingDeleteId(null);
+                  }
+                }}
+                className="bg-rose-600 hover:bg-rose-500 text-white"
+              >
+                Delete Interview
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
-    </PageTransition>
   );
 }
 export default InterviewScheduleUI;

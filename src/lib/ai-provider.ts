@@ -1,39 +1,61 @@
 import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { z } from "zod";
 
-// OpenRouter Free Models mapped by specialized task (verified active & responsive)
-export const FREE_MODELS = {
-  // Ultra-responsive, natural conversational flow for Aura voice persona
-  CONVERSATION: [
-    "openrouter/free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "xingchen-agi/xing4.0-29b-a4b:free",
-    "poolside/laguna-s-2.1:free",
-    "liquid/lfm-2.5-2.6b:free",
-  ],
-  // Tailored specifically for algorithmic code, syntax, Big-O, and edge cases
-  CODING: [
-    "openrouter/free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "xingchen-agi/xing4.0-29b-a4b:free",
-    "poolside/laguna-s-2.1:free",
-  ],
-  // In-depth analytical reasoning for scorecards & hiring memos
-  EVALUATION: [
-    "openrouter/free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "xingchen-agi/xing4.0-29b-a4b:free",
-    "poolside/laguna-s-2.1:free",
-  ],
-} as const;
+/**
+ * Option B: 100% OpenRouter Free stack, pinned to strong open-weight models per task
+ * with env-var overrides so slugs can be rotated without redeploying.
+ */
+function parseModelList(envValue: string | undefined, defaults: string[]): string[] {
+  if (!envValue) return defaults;
+  const custom = envValue
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return custom.length > 0 ? custom : defaults;
+}
 
-export type TaskType = keyof typeof FREE_MODELS;
+export function getModelsForTask(taskType: TaskType): string[] {
+  switch (taskType) {
+    case "CONVERSATION":
+      return parseModelList(process.env.OPENROUTER_MODEL_CONVERSATION, [
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "google/gemma-3-27b-it:free",
+        "qwen/qwen-2.5-72b-instruct:free",
+        "openrouter/free",
+      ]);
+    case "CODING":
+      return parseModelList(process.env.OPENROUTER_MODEL_CODING, [
+        "qwen/qwen-2.5-coder-32b-instruct:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "deepseek/deepseek-r1:free",
+        "openrouter/free",
+      ]);
+    case "EVALUATION":
+      return parseModelList(process.env.OPENROUTER_MODEL_EVALUATION, [
+        "deepseek/deepseek-r1:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "qwen/qwen-2.5-72b-instruct:free",
+        "openrouter/free",
+      ]);
+  }
+}
+
+export type TaskType = "CONVERSATION" | "CODING" | "EVALUATION";
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
 
 export interface AiRequestOptions {
   taskType?: TaskType;
-  prompt: string;
+  prompt?: string;
+  messages?: ChatMessage[];
   systemPrompt?: string;
   temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
   jsonMode?: boolean;
 }
 
@@ -43,93 +65,175 @@ export interface AiResponse {
   provider: "openrouter" | "gemini";
 }
 
-// Initialize OpenRouter client
-function getOpenRouterClient() {
+let cachedOpenRouterClient: OpenAI | null | undefined;
+let cachedOpenRouterKey: string | undefined;
+
+function getOpenRouterClient(): OpenAI | null {
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) return null;
-
-  return new OpenAI({
+  if (cachedOpenRouterClient && cachedOpenRouterKey === apiKey) {
+    return cachedOpenRouterClient;
+  }
+  cachedOpenRouterKey = apiKey;
+  cachedOpenRouterClient = new OpenAI({
     baseURL: "https://openrouter.ai/api/v1",
-    apiKey: apiKey,
+    apiKey,
     defaultHeaders: {
       "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
       "X-Title": "Codeview AI Platform",
     },
   });
+  return cachedOpenRouterClient;
 }
 
-// Initialize Gemini client fallback
-function getGeminiClient() {
+let cachedGeminiClient: GoogleGenerativeAI | null | undefined;
+let cachedGeminiKey: string | undefined;
+
+function getGeminiClient(): GoogleGenerativeAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
-  return new GoogleGenerativeAI(apiKey);
+  if (cachedGeminiClient && cachedGeminiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiKey = apiKey;
+  cachedGeminiClient = new GoogleGenerativeAI(apiKey);
+  return cachedGeminiClient;
 }
 
 /**
- * Extracts and cleans a JSON block from AI output, stripping reasoning, backticks, or prefix text.
+ * Extracts a clean JSON object string from LLM output, stripping thinking tags,
+ * prose prefixes, and outer markdown code fences without breaking nested backticks inside JSON strings.
  */
 export function extractCleanJson(rawText: string): string {
   if (!rawText) return "{}";
   let text = rawText.trim();
 
-  // Strip markdown code fences if present
-  const markdownMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-  if (markdownMatch && markdownMatch[1]) {
-    text = markdownMatch[1].trim();
+  // Strip DeepSeek-R1 / reasoning <think>...</think> blocks
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
+  // Strip outer ```json ... ``` fence only when the whole response is wrapped
+  if (text.startsWith("```")) {
+    text = text
+      .replace(/^```(?:json)?\s*\n?/i, "")
+      .replace(/\n?```\s*$/i, "")
+      .trim();
   }
 
-  // Extract first { ... } block
-  const firstBrace = text.indexOf("{");
+  // Balance braces starting from the first '{' while respecting JSON strings/escapes
+  const start = text.indexOf("{");
+  if (start === -1) return text;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+
   const lastBrace = text.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    text = text.substring(firstBrace, lastBrace + 1);
+  if (lastBrace > start) {
+    return text.slice(start, lastBrace + 1);
   }
+  return text.slice(start);
+}
 
-  return text;
+function isUpstreamProviderError(output: string): boolean {
+  if (
+    output.includes('"provider_unavailable"') ||
+    output.includes("ResourceExhausted") ||
+    output.includes("Rate limit exceeded")
+  ) {
+    return true;
+  }
+  // Only inspect tiny payloads that look like raw OpenRouter JSON error envelopes
+  if (output.length < 400 && output.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(output);
+      if (parsed && typeof parsed.error === "object" && parsed.error?.message) {
+        return true;
+      }
+    } catch {
+      // Not an error JSON envelope
+    }
+  }
+  return false;
 }
 
 /**
- * Executes an AI completion using OpenRouter free models first,
- * with automatic model fallback, and Gemini API as secondary backup.
+ * Executes an AI completion via OpenRouter free models (with AbortController timeout),
+ * falling back to Gemini only if configured.
  */
 export async function callAi(options: AiRequestOptions): Promise<AiResponse> {
   const taskType = options.taskType || "CONVERSATION";
-  const candidateModels = FREE_MODELS[taskType] || FREE_MODELS.CONVERSATION;
+  const candidateModels = getModelsForTask(taskType).slice(0, 4);
+  const timeoutMs = options.timeoutMs ?? 12_000;
   const openRouter = getOpenRouterClient();
 
-  // 1. Try OpenRouter with the list of free models
+  const builtMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [];
+  if (options.systemPrompt) {
+    builtMessages.push({ role: "system", content: options.systemPrompt });
+  }
+  if (options.messages && options.messages.length > 0) {
+    for (const m of options.messages) {
+      builtMessages.push({ role: m.role, content: m.content });
+    }
+  } else if (options.prompt) {
+    builtMessages.push({ role: "user", content: options.prompt });
+  }
+
   if (openRouter) {
     for (const model of candidateModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
       try {
-        const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [];
+        // Only pass json_object to models known to honor it; openrouter/free or Gemma may reject it
+        const supportsJsonObject =
+          options.jsonMode &&
+          !model.includes("gemma") &&
+          !model.includes("deepseek-r1");
 
-        if (options.systemPrompt) {
-          messages.push({ role: "system", content: options.systemPrompt });
-        }
-        messages.push({ role: "user", content: options.prompt });
-
-        const completion = await openRouter.chat.completions.create({
-          model,
-          messages,
-          temperature: options.temperature ?? 0.7,
-          response_format: options.jsonMode ? { type: "json_object" } : undefined,
-        });
+        const completion = await openRouter.chat.completions.create(
+          {
+            model,
+            messages: builtMessages,
+            temperature: options.temperature ?? 0.5,
+            max_tokens: options.maxTokens ?? 1400,
+            response_format: supportsJsonObject
+              ? { type: "json_object" }
+              : undefined,
+          },
+          { signal: controller.signal }
+        );
 
         const output = completion.choices[0]?.message?.content;
         if (output && output.trim().length > 0) {
-          // Detect OpenRouter upstream provider error strings returned with HTTP 200
-          const isUpstreamError =
-            output.includes('"error_type"') ||
-            output.includes('"provider_unavailable"') ||
-            output.includes("ResourceExhausted") ||
-            output.includes("Rate limit exceeded") ||
-            (output.includes('"code":') && output.includes('"message":') && !output.includes('"spokenResponse"'));
-
-          if (isUpstreamError) {
-            console.warn(`OpenRouter model ${model} returned error payload, trying next...`);
+          if (isUpstreamProviderError(output)) {
+            console.warn(`OpenRouter model ${model} returned provider error payload, trying next...`);
             continue;
           }
-
           return {
             text: output,
             modelUsed: model,
@@ -137,29 +241,43 @@ export async function callAi(options: AiRequestOptions): Promise<AiResponse> {
           };
         }
       } catch (err: any) {
-        console.warn(`OpenRouter model ${model} temporarily unavailable:`, err?.message || err);
-        // Continue to next free model in the chain
+        console.warn(`OpenRouter model ${model} failed:`, err?.message || err);
+      } finally {
+        clearTimeout(timer);
       }
     }
   }
 
-  // 2. Fallback to Gemini API if GEMINI_API_KEY is available
+  // Optional secondary backup if user ever provides GEMINI_API_KEY
   const gemini = getGeminiClient();
   if (gemini) {
-    const candidateGeminiModels = ["gemini-2.5-flash", "gemini-1.5-flash-latest", "gemini-2.0-flash", "gemini-1.5-pro"];
+    const candidateGeminiModels = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    const promptText =
+      options.prompt ||
+      builtMessages
+        .filter((m) => m.role !== "system")
+        .map((m) => `${m.role}: ${typeof m.content === "string" ? m.content : ""}`)
+        .join("\n\n");
+
     for (const gModel of candidateGeminiModels) {
       try {
         const model = gemini.getGenerativeModel({
           model: gModel,
           generationConfig: options.jsonMode
-            ? { responseMimeType: "application/json", temperature: options.temperature ?? 0.7 }
-            : { temperature: options.temperature ?? 0.7 },
+            ? {
+                responseMimeType: "application/json",
+                temperature: options.temperature ?? 0.5,
+                maxOutputTokens: options.maxTokens ?? 1400,
+              }
+            : {
+                temperature: options.temperature ?? 0.5,
+                maxOutputTokens: options.maxTokens ?? 1400,
+              },
           systemInstruction: options.systemPrompt,
         });
 
-        const res = await model.generateContent(options.prompt);
+        const res = await model.generateContent(promptText);
         const text = res.response.text();
-
         if (text && text.trim().length > 0) {
           return {
             text,
@@ -168,12 +286,66 @@ export async function callAi(options: AiRequestOptions): Promise<AiResponse> {
           };
         }
       } catch (geminiErr: any) {
-        console.warn(`Gemini model ${gModel} fallback failed:`, geminiErr?.message || geminiErr);
+        console.warn(`Gemini fallback ${gModel} failed:`, geminiErr?.message || geminiErr);
       }
     }
   }
 
   throw new Error(
-    "No AI API provider responded successfully. Please verify OPENROUTER_API_KEY in your environment."
+    "No AI provider responded within timeout. Verify OPENROUTER_API_KEY or retry shortly."
   );
+}
+
+/**
+ * Executes an AI request and validates the JSON response against a Zod schema,
+ * performing one corrective retry if parsing or validation fails.
+ */
+export async function callAiStructured<T>(
+  options: AiRequestOptions,
+  schema: z.ZodType<T>
+): Promise<{ data: T; modelUsed: string; provider: "openrouter" | "gemini" }> {
+  const firstRes = await callAi({ ...options, jsonMode: true });
+  const firstClean = extractCleanJson(firstRes.text);
+
+  try {
+    const parsed = JSON.parse(firstClean);
+    const validated = schema.parse(parsed);
+    return {
+      data: validated,
+      modelUsed: firstRes.modelUsed,
+      provider: firstRes.provider,
+    };
+  } catch (firstErr: any) {
+    // Retry once with explicit repair instruction
+    const repairPrompt = `Your previous output could not be parsed against the required JSON schema (${firstErr?.message || "invalid JSON"}).
+Return ONLY valid JSON matching the exact schema requested, with no markdown prose or commentary.`;
+
+    const retryMessages: ChatMessage[] = options.messages
+      ? [
+          ...options.messages,
+          { role: "assistant", content: firstRes.text.slice(0, 800) },
+          { role: "user", content: repairPrompt },
+        ]
+      : [
+          { role: "user", content: options.prompt || "" },
+          { role: "assistant", content: firstRes.text.slice(0, 800) },
+          { role: "user", content: repairPrompt },
+        ];
+
+    const secondRes = await callAi({
+      ...options,
+      messages: retryMessages,
+      temperature: 0.1,
+      jsonMode: true,
+    });
+
+    const secondClean = extractCleanJson(secondRes.text);
+    const parsedSecond = JSON.parse(secondClean);
+    const validatedSecond = schema.parse(parsedSecond);
+    return {
+      data: validatedSecond,
+      modelUsed: secondRes.modelUsed,
+      provider: secondRes.provider,
+    };
+  }
 }

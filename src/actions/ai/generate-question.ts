@@ -1,133 +1,133 @@
 "use server";
 
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
+import { z } from "zod";
+import { callAiStructured } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
 
-export interface GenerateQuestionInput {
-  role?: string;
-  topic?: string;
-  difficulty: "Easy" | "Medium" | "Hard";
-  languageFocus?: string;
-}
+const GenerateQuestionInputSchema = z.object({
+  role: z.string().max(150).optional(),
+  topic: z.string().max(200).optional(),
+  difficulty: z.enum(["Easy", "Medium", "Hard"]),
+  languageFocus: z.string().max(100).optional(),
+});
 
-export interface GeneratedQuestionResponse {
-  title: string;
-  description: string;
-  examples: Array<{
-    input: string;
-    output: string;
-    explanation?: string;
-  }>;
-  starterCode: {
-    javascript: string;
-    python: string;
-    java: string;
-  };
-  constraints: string[];
-  interviewerGuidance: string;
-  expectedComplexity: {
-    time: string;
-    space: string;
-  };
+export type GenerateQuestionInput = z.infer<typeof GenerateQuestionInputSchema>;
+
+const GeneratedQuestionOutputSchema = z.object({
+  title: z.string().min(2),
+  description: z.string().min(10),
+  examples: z
+    .array(
+      z.object({
+        input: z.string(),
+        output: z.string(),
+        explanation: z.string().optional(),
+      })
+    )
+    .min(1),
+  starterCode: z.object({
+    javascript: z.string(),
+    python: z.string(),
+    java: z.string(),
+  }),
+  constraints: z.array(z.string()),
+  interviewerGuidance: z.string(),
+  expectedComplexity: z.object({
+    time: z.string(),
+    space: z.string(),
+  }),
+});
+
+export type GeneratedQuestionResponse = z.infer<
+  typeof GeneratedQuestionOutputSchema
+> & {
   modelUsed?: string;
-}
+  isDegraded?: boolean;
+};
 
 export async function generateInterviewQuestion(
-  input: GenerateQuestionInput
+  rawInput: GenerateQuestionInput
 ): Promise<GeneratedQuestionResponse> {
+  const input = GenerateQuestionInputSchema.parse(rawInput);
+
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "generate-question", 15, 60_000);
+
     const systemPrompt = `
-You are Genesis, the Principal Challenge Studio Architect designing production-grade coding interview problems for Codeview.
+You are Genesis, the Principal Challenge Studio Architect designing coding interview problems for Codeview.
+- Problem statements must be unambiguous with 100% verified example inputs/outputs.
+- Starter code MUST be syntactically valid Python, JavaScript, and Java.
+- Calibrate strictly to requested difficulty ("Easy", "Medium", or "Hard").
 
-CALIBRATION & VALIDITY REQUIREMENTS:
-- Problem statements must be unambiguous, mathematically correct, and feature strict typing.
-- Examples must be 100% verified: the output MUST strictly match what the input computes.
-- Starter code templates MUST be syntactically valid in Python, JavaScript, and Java.
-- Difficulty Calibration:
-  * "Easy": Straightforward single-pass arrays/hashmaps/strings (e.g., Two Sum, Valid Anagram).
-  * "Medium": Two pointers, sliding window, binary search, trees, or BFS/DFS (e.g., Longest Substring Without Repeating Characters, Coin Change).
-  * "Hard": Advanced dynamic programming, monotonic stacks, graph topological sorts, or trie union-find.
+${ANTI_INJECTION_DIRECTIVE}
 
-Output your generated challenge STRICTLY as valid JSON matching this schema:
+Output STRICTLY valid JSON:
 {
   "title": "Clear Problem Title",
-  "description": "Comprehensive problem statement in Markdown format explaining the task, inputs, and expected return value.",
-  "examples": [
-    {
-      "input": "e.g. nums = [2, 7, 11, 15], target = 9",
-      "output": "e.g. [0, 1]",
-      "explanation": "Brief explanation of why this output is correct"
-    }
-  ],
-  "starterCode": {
-    "python": "def function_name(...):\\n    # Write your solution here\\n    pass",
-    "javascript": "function functionName(...) {\\n  // Write your solution here\\n}",
-    "java": "class Solution {\\n    public int[] functionName(...) {\\n        // Write your solution here\\n    }\\n}"
-  },
-  "constraints": [
-    "e.g. 1 <= nums.length <= 10^5",
-    "e.g. -10^9 <= target <= 10^9"
-  ],
-  "interviewerGuidance": "Internal note for the interviewer outlining the optimal approach and common pitfalls.",
-  "expectedComplexity": {
-    "time": "e.g. O(N)",
-    "space": "e.g. O(N)"
-  }
-}
-`;
+  "description": "Problem statement in Markdown",
+  "examples": [{ "input": "string", "output": "string", "explanation": "string" }],
+  "starterCode": { "python": "string", "javascript": "string", "java": "string" },
+  "constraints": ["string"],
+  "interviewerGuidance": "Optimal approach & common pitfalls",
+  "expectedComplexity": { "time": "string", "space": "string" }
+}`;
 
     const prompt = `
-ROLE TARGET: ${input.role || "Software Engineer"}
-TOPIC: ${input.topic || "Data Structures & Algorithms"}
 DIFFICULTY: ${input.difficulty}
-LANGUAGE FOCUS: ${input.languageFocus || "Python & JavaScript"}
+${wrapUntrusted("role_target", sanitizeInput(input.role || "Software Engineer", 120))}
+${wrapUntrusted("topic", sanitizeInput(input.topic || "Data Structures & Algorithms", 160))}
+${wrapUntrusted("language_focus", sanitizeInput(input.languageFocus || "Python & JavaScript", 80))}
 
-Generate an original, professional coding challenge matching this criteria in valid JSON now.`;
+Generate an original coding challenge in valid JSON.`;
 
-    const aiRes = await callAi({
-      taskType: "CODING",
-      systemPrompt,
-      prompt,
-      temperature: 0.35,
-      jsonMode: true,
-    });
+    const { data, modelUsed } = await callAiStructured(
+      {
+        taskType: "CODING",
+        systemPrompt,
+        prompt,
+        temperature: 0.35,
+        maxTokens: 1300,
+        timeoutMs: 13_000,
+      },
+      GeneratedQuestionOutputSchema
+    );
 
-    const jsonStr = extractCleanJson(aiRes.text);
-    const parsed = JSON.parse(jsonStr) as GeneratedQuestionResponse;
     return {
-      ...parsed,
-      modelUsed: aiRes.modelUsed,
+      ...data,
+      modelUsed,
+      isDegraded: false,
     };
-  } catch (error: any) {
-    console.warn("Genesis question fallback activated, returning calibrated problem:", error);
+  } catch (error) {
+    console.warn("Genesis question degraded fallback:", error);
     if (input.difficulty === "Easy") {
       return {
         title: "Valid Anagram String",
         description:
-          "Given two strings `s` and `t`, return `true` if `t` is an anagram of `s`, and `false` otherwise.\n\nAn **Anagram** is a word or phrase formed by rearranging the letters of a different word or phrase, typically using all the original letters exactly once.",
+          "Given two strings `s` and `t`, return `true` if `t` is an anagram of `s`, and `false` otherwise.",
         examples: [
           {
             input: 's = "anagram", t = "nagaram"',
             output: "true",
             explanation: "Both strings contain identical character counts.",
           },
-          {
-            input: 's = "rat", t = "car"',
-            output: "false",
-            explanation: "Characters do not match in frequency.",
-          },
         ],
         starterCode: {
-          python: "def is_anagram(s: str, t: str) -> bool:\n    # Write your solution here\n    pass",
+          python: "def is_anagram(s: str, t: str) -> bool:\n    pass",
           javascript: "function isAnagram(s, t) {\n  // Write your solution here\n}",
           java: "class Solution {\n    public boolean isAnagram(String s, String t) {\n        return false;\n    }\n}",
         },
-        constraints: ["1 <= s.length, t.length <= 5 * 10^4", "s and t consist of lowercase English letters."],
-        interviewerGuidance: "Optimal approach uses a fixed-size frequency array of length 26 in O(N) time and O(1) space.",
-        expectedComplexity: {
-          time: "O(N)",
-          space: "O(1)",
-        },
+        constraints: ["1 <= s.length, t.length <= 5 * 10^4"],
+        interviewerGuidance: "Fixed-size 26-char frequency count in O(N) time and O(1) space.",
+        expectedComplexity: { time: "O(N)", space: "O(1)" },
         modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
@@ -140,47 +140,43 @@ Generate an original, professional coding challenge matching this criteria in va
           {
             input: "height = [0,1,0,2,1,0,1,3,2,1,2,1]",
             output: "6",
-            explanation: "The elevation map traps 6 total units of water between the peaks.",
+            explanation: "Traps 6 total units of water between the peaks.",
           },
         ],
         starterCode: {
-          python: "def trap_rain_water(height: list[int]) -> int:\n    # Write your solution here\n    pass",
+          python: "def trap_rain_water(height: list[int]) -> int:\n    pass",
           javascript: "function trapRainWater(height) {\n  // Write your solution here\n}",
           java: "class Solution {\n    public int trapRainWater(int[] height) {\n        return 0;\n    }\n}",
         },
-        constraints: ["n == height.length", "1 <= n <= 2 * 10^4", "0 <= height[i] <= 10^5"],
-        interviewerGuidance: "Two-pointer approach achieves O(N) time and O(1) auxiliary space.",
-        expectedComplexity: {
-          time: "O(N)",
-          space: "O(1)",
-        },
+        constraints: ["1 <= height.length <= 2 * 10^4"],
+        interviewerGuidance: "Two-pointer technique gives O(N) time and O(1) auxiliary space.",
+        expectedComplexity: { time: "O(N)", space: "O(1)" },
         modelUsed: "calibrated-baseline",
+        isDegraded: true,
       };
     }
 
     return {
       title: "Concurrent Task Interval Scheduler",
       description:
-        "Given a list of scheduled tasks with arrival times and durations `[start, end]`, return the maximum number of non-overlapping tasks that can be executed on a single worker thread.\n\nNotice that if a task ends at time `t`, another task can start immediately at time `t`.",
+        "Given intervals `[start, end]`, return the maximum number of non-overlapping tasks a single worker thread can run.",
       examples: [
         {
           input: "tasks = [[1, 3], [2, 4], [3, 5]]",
           output: "2",
-          explanation: "Task [1,3] and Task [3,5] can be run consecutively without overlap.",
+          explanation: "Task [1,3] and Task [3,5] do not overlap.",
         },
       ],
       starterCode: {
-        python: "def max_scheduled_tasks(tasks: list[list[int]]) -> int:\n    # Write your solution here\n    pass",
+        python: "def max_scheduled_tasks(tasks: list[list[int]]) -> int:\n    pass",
         javascript: "function maxScheduledTasks(tasks) {\n  // Write your solution here\n}",
         java: "class Solution {\n    public int maxScheduledTasks(int[][] tasks) {\n        return 0;\n    }\n}",
       },
-      constraints: ["1 <= tasks.length <= 10^5", "0 <= start < end <= 10^9"],
-      interviewerGuidance: "Greedy interval scheduling sorting by earliest finish time in O(N log N).",
-      expectedComplexity: {
-        time: "O(N log N)",
-        space: "O(1)",
-      },
+      constraints: ["1 <= tasks.length <= 10^5"],
+      interviewerGuidance: "Sort by earliest finish time greedily in O(N log N) time.",
+      expectedComplexity: { time: "O(N log N)", space: "O(1)" },
       modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

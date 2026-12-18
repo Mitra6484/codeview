@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import type { PersonaVoiceProfile } from "@/constants/personas";
 
 export type AuraEmotion =
   | "encouraging"
@@ -10,63 +11,27 @@ export type AuraEmotion =
   | "analytical";
 
 export interface EmotionProsodyConfig {
-  pitch: number;
-  rate: number;
+  pitchOffset: number;
+  rateOffset: number;
   volume: number;
 }
 
-/**
- * Calibrated prosody for Aura:
- * Rates: 0.80 - 0.88 (relaxed, natural human cadence, ~15-20% slower than raw mechanical TTS)
- * Pitches: 1.05 - 1.16 (warm, melodious, feminine sweetness eliminating monotone drone)
- */
 export const EMOTION_PROSODY: Record<AuraEmotion, EmotionProsodyConfig> = {
-  // Joyful, sweet melodic lift, delighted and celebratory without rushing
-  celebratory: {
-    pitch: 1.16,
-    rate: 0.88,
-    volume: 1.0,
-  },
-  // Warm, uplifting, sweet positive reinforcement, relaxed cadence
-  encouraging: {
-    pitch: 1.12,
-    rate: 0.85,
-    volume: 1.0,
-  },
-  // Inquisitive, gentle, thoughtful, friendly conversational cadence
-  curious: {
-    pitch: 1.08,
-    rate: 0.84,
-    volume: 0.98,
-  },
-  // Soft, calming, patient, tender slow pace when candidate is nervous or stuck
-  empathetic: {
-    pitch: 1.06,
-    rate: 0.80,
-    volume: 0.96,
-  },
-  // Crisp, articulate, sweet and clear technical discussion
-  analytical: {
-    pitch: 1.05,
-    rate: 0.84,
-    volume: 1.0,
-  },
+  celebratory: { pitchOffset: 0.06, rateOffset: 0.03, volume: 1.0 },
+  encouraging: { pitchOffset: 0.03, rateOffset: 0.0, volume: 1.0 },
+  curious: { pitchOffset: 0.02, rateOffset: -0.01, volume: 0.98 },
+  empathetic: { pitchOffset: -0.02, rateOffset: -0.06, volume: 0.96 },
+  analytical: { pitchOffset: 0.0, rateOffset: 0.01, volume: 1.0 },
 };
 
 /**
- * Normalizes speech text into a natural conversational flow:
- * - Expands Big-O and mathematical notation (e.g. O(N) -> "O of N")
- * - Expands code operators (e.g. === -> "equals", arr[i] -> "element at index i")
- * - Expands contractions to warm, natural phrasing ("I am" -> "I'm")
- * - Adds micro-breathing pauses via gentle ellipses (...)
- * - Strips raw markdown syntax, backticks, asterisks
+ * Normalizes LLM output into natural spoken English for TTS.
  */
 export function prepareSpeechText(rawText: string): string {
   if (!rawText) return "";
 
   let text = rawText;
 
-  // 1. Remove markdown formatting (bold, italic, headers, backticks, codeblocks)
   text = text
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
@@ -78,7 +43,6 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/^[*\-+]\s+/gm, "")
     .replace(/^\d+\.\s+/gm, "");
 
-  // 2. Expand algorithmic Big-O notation into conversational spoken English
   text = text
     .replace(/O\(\s*1\s*\)/gi, "O of one")
     .replace(/O\(\s*n\s*\^\s*2\s*\)/gi, "O of N squared")
@@ -88,7 +52,6 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/O\(\s*m\s*\*\s*n\s*\)/gi, "O of M times N")
     .replace(/O\(\s*2\s*\^\s*n\s*\)/gi, "O of two to the N");
 
-  // 3. Expand code symbols that cause harsh mechanical glitching in TTS
   text = text
     .replace(/===/g, " equals ")
     .replace(/!==/g, " does not equal ")
@@ -105,7 +68,6 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/\[\s*j\s*\]/g, " at index j")
     .replace(/\[\s*k\s*\]/g, " at index k");
 
-  // 4. Soften formal robot phrases into warm conversational contractions
   text = text
     .replace(/\bI am\b/g, "I'm")
     .replace(/\bWe will\b/g, "We'll")
@@ -119,20 +81,7 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/\bdo not\b/g, "don't")
     .replace(/\bcannot\b/g, "can't")
     .replace(/\bLet us\b/g, "Let's")
-    .replace(/\blet us\b/g, "let's");
-
-  // 5. Add micro-breathing pauses around sweet conversational markers
-  text = text
-    .replace(/\b(Oh,\s*nice[!.]?)/gi, "Oh, nice!... ")
-    .replace(/\b(Great work[!.]?)/gi, "Great work!... ")
-    .replace(/\b(Awesome[!.]?)/gi, "Awesome!... ")
-    .replace(/\b(Take your time[!.]?)/gi, "Take your time... ")
-    .replace(/\b(No worries[!.]?)/gi, "No worries... ")
-    .replace(/\b(Hmm[,.]?)/gi, "Hmm... ")
-    .replace(/\b(Hi there[!.]?)/gi, "Hi there!... ");
-
-  // 6. Clean up spacing and trailing punctuation
-  text = text
+    .replace(/\blet us\b/g, "let's")
     .replace(/\.{4,}/g, "...")
     .replace(/\s+/g, " ")
     .trim();
@@ -140,61 +89,117 @@ export function prepareSpeechText(rawText: string): string {
   return text;
 }
 
-/**
- * Selects the sweetest, warmest, and most natural-sounding human female voice
- * available in the browser/OS, while discarding mechanical/robotic voices.
- */
-export function selectBestSweetVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+function splitIntoSentences(text: string): string[] {
+  const parts = text
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"'])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [text];
+}
+
+const FEMALE_KEYWORDS = [
+  "ava",
+  "aria",
+  "jenny",
+  "samantha",
+  "zoe",
+  "allison",
+  "victoria",
+  "serena",
+  "karen",
+  "tessa",
+  "moira",
+  "sonia",
+  "libby",
+  "michelle",
+  "emma",
+  "olivia",
+];
+
+const MALE_KEYWORDS = [
+  "andrew",
+  "guy",
+  "ryan",
+  "davis",
+  "christopher",
+  "steffan",
+  "tony",
+  "eric",
+  "brian",
+  "aaron",
+  "matthew",
+  "daniel",
+  "liam",
+  "arthur",
+  "oliver",
+];
+
+export function selectBestVoiceForProfile(
+  voices: SpeechSynthesisVoice[],
+  profile?: PersonaVoiceProfile
+): SpeechSynthesisVoice | null {
   if (!voices || voices.length === 0) return null;
 
   const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
   const candidatePool = englishVoices.length > 0 ? englishVoices : voices;
+  const targetGender = profile?.gender || "female";
 
   const scored = candidatePool.map((voice) => {
     let score = 0;
     const name = voice.name.toLowerCase();
     const uri = (voice.voiceURI || "").toLowerCase();
 
-    // Heavy penalty for known robotic/monotone/gimmick voices
     const isRobotic = [
-      "bad news", "bahh", "bells", "boing", "bubbles", "cellos",
-      "deranged", "good news", "hysterical", "organ", "superstar",
-      "trinoids", "whisper", "zarvox", "albert", "fred", "junior",
-      "ralph", "wobble", "alex", "daniel", "eddy", "reed", "rocko"
+      "bad news",
+      "bahh",
+      "bells",
+      "boing",
+      "bubbles",
+      "cellos",
+      "deranged",
+      "good news",
+      "hysterical",
+      "organ",
+      "superstar",
+      "trinoids",
+      "whisper",
+      "zarvox",
+      "albert",
+      "fred",
+      "junior",
+      "ralph",
+      "wobble",
+      "eddy",
+      "reed",
+      "rocko",
     ].some((term) => name.includes(term) || uri.includes(term));
 
     if (isRobotic) score -= 1000;
 
-    // Quality tier bonuses (enhanced, premium, neural, natural)
-    if (name.includes("premium") || uri.includes("premium")) score += 200;
-    if (name.includes("enhanced") || uri.includes("enhanced")) score += 160;
-    if (name.includes("natural") || uri.includes("natural")) score += 180;
-    if (name.includes("neural") || uri.includes("neural")) score += 180;
-    if (name.includes("online") || uri.includes("online")) score += 120;
+    if (name.includes("natural") || uri.includes("natural")) score += 200;
+    if (name.includes("neural") || uri.includes("neural")) score += 190;
+    if (name.includes("premium") || uri.includes("premium")) score += 180;
+    if (name.includes("enhanced") || uri.includes("enhanced")) score += 150;
+    if (name.includes("online") || uri.includes("online")) score += 110;
+    if (name.includes("google") && name.includes("english")) score += 85;
 
-    // Sweet, warm, feminine voice priorities
-    if (name.includes("ava")) score += 110;
-    if (name.includes("jenny")) score += 110;
-    if (name.includes("aria")) score += 105;
-    if (name.includes("samantha")) score += 100;
-    if (name.includes("zoe")) score += 95;
-    if (name.includes("allison")) score += 90;
-    if (name.includes("google us english") || (name.includes("google") && name.includes("english"))) score += 90;
-    if (name.includes("victoria")) score += 85;
-    if (name.includes("serena")) score += 85;
-    if (name.includes("karen")) score += 80;
-    if (name.includes("tessa")) score += 75;
-    if (name.includes("moira")) score += 70;
-    if (name.includes("sandy")) score += 65;
-    if (name.includes("flo")) score += 65;
-    if (name.includes("shelley")) score += 60;
-    if (name.includes("kathy")) score += 55;
+    if (profile?.preferredKeywords?.some((kw) => name.includes(kw))) {
+      score += 140;
+    }
 
-    // Locale preference (US English sounds most balanced for Aura)
+    const matchesTargetGender = (
+      targetGender === "male" ? MALE_KEYWORDS : FEMALE_KEYWORDS
+    ).some((kw) => name.includes(kw));
+    const matchesOppositeGender = (
+      targetGender === "male" ? FEMALE_KEYWORDS : MALE_KEYWORDS
+    ).some((kw) => name.includes(kw));
+
+    if (matchesTargetGender) score += 120;
+    if (matchesOppositeGender) score -= 80;
+
     if (voice.lang === "en-US" || voice.lang === "en_US") score += 25;
     else if (voice.lang.startsWith("en")) score += 10;
 
-    // Penalize compact low-bitrate voices if enhanced exists
     if (name.includes("compact")) score -= 40;
 
     return { voice, score };
@@ -206,16 +211,20 @@ export function selectBestSweetVoice(voices: SpeechSynthesisVoice[]): SpeechSynt
 
 interface UseVoiceInterviewOptions {
   onSpeechResult?: (transcript: string) => void;
+  voiceProfile?: PersonaVoiceProfile;
 }
 
-export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions = {}) {
+export function useVoiceInterview({
+  onSpeechResult,
+  voiceProfile,
+}: UseVoiceInterviewOptions = {}) {
   const [isSupported, setIsSupported] = useState<boolean>(true);
   const [isListening, setIsListening] = useState<boolean>(false);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [currentTranscript, setCurrentTranscript] = useState<string>("");
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [currentEmotion, setCurrentEmotion] = useState<AuraEmotion>("encouraging");
-  const [activeVoiceName, setActiveVoiceName] = useState<string>("Calibrated Natural Voice");
+  const [activeVoiceName, setActiveVoiceName] = useState<string>("Natural Browser Voice");
   const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [speechRateMultiplier, setSpeechRateMultiplier] = useState<number>(1.0);
@@ -225,17 +234,128 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const selectedVoiceURIRef = useRef<string>("");
   const speechRateMultiplierRef = useRef<number>(1.0);
+  const voiceProfileRef = useRef<PersonaVoiceProfile | undefined>(voiceProfile);
   selectedVoiceURIRef.current = selectedVoiceURI;
   speechRateMultiplierRef.current = speechRateMultiplier;
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  voiceProfileRef.current = voiceProfile;
+
   const isListeningRef = useRef<boolean>(false);
   const isAuraSpeakingRef = useRef<boolean>(false);
+  const speakSessionIdRef = useRef<number>(0);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
+  const latestInterimRef = useRef<string>("");
   const onSpeechResultRef = useRef(onSpeechResult);
   onSpeechResultRef.current = onSpeechResult;
 
-  // Initialize Speech Recognition & Synthesis Voices
+  // Web Audio API mic analyzer refs (real audio metering + barge-in)
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const meterRafRef = useRef<number | null>(null);
+  const bargeInCounterRef = useRef<number>(0);
+
+  const flushAccumulatedSpeech = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    const text = `${accumulatedSpeechRef.current} ${latestInterimRef.current}`
+      .replace(/\s+/g, " ")
+      .trim();
+    accumulatedSpeechRef.current = "";
+    latestInterimRef.current = "";
+    setCurrentTranscript("");
+    setAudioLevel(0);
+    if (text && onSpeechResultRef.current && !isAuraSpeakingRef.current) {
+      onSpeechResultRef.current(text);
+    }
+  }, []);
+
+  const stopMicMeter = useCallback(() => {
+    if (meterRafRef.current) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  }, []);
+
+  const startMicMeter = useCallback(async () => {
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) return;
+    if (micStreamRef.current) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      micStreamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      const tick = () => {
+        if (!isListeningRef.current) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length;
+        const normalized = Math.min(100, Math.round((avg / 75) * 100));
+
+        if (!isAuraSpeakingRef.current) {
+          setAudioLevel(normalized);
+        } else if (normalized > 58) {
+          // Real user barge-in detection across sustained frames
+          bargeInCounterRef.current += 1;
+          if (bargeInCounterRef.current >= 8) {
+            bargeInCounterRef.current = 0;
+            speakSessionIdRef.current += 1;
+            synthRef.current?.cancel();
+            isAuraSpeakingRef.current = false;
+            setIsSpeaking(false);
+            if (recognitionRef.current && isListeningRef.current) {
+              try {
+                recognitionRef.current.start();
+              } catch {}
+            }
+          }
+        } else {
+          bargeInCounterRef.current = Math.max(0, bargeInCounterRef.current - 1);
+        }
+
+        meterRafRef.current = requestAnimationFrame(tick);
+      };
+
+      meterRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Permission declined or unavailable; fall back to Web Speech API only
+    }
+  }, []);
+
+  // Re-pick ideal voice automatically when persona voiceProfile changes (unless manually overridden)
+  useEffect(() => {
+    if (voicesRef.current.length === 0) return;
+    const best = selectBestVoiceForProfile(voicesRef.current, voiceProfile);
+    if (best) {
+      setSelectedVoiceURI(best.voiceURI);
+      setActiveVoiceName(best.name);
+    }
+  }, [voiceProfile]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
 
@@ -248,7 +368,7 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
         voicesRef.current = available;
         const englishOnly = available.filter((v) => v.lang.toLowerCase().startsWith("en"));
         setAvailableVoices(englishOnly.length > 0 ? englishOnly : available);
-        const best = selectBestSweetVoice(available);
+        const best = selectBestVoiceForProfile(available, voiceProfileRef.current);
         if (best) {
           setActiveVoiceName(best.name);
           if (!selectedVoiceURIRef.current) {
@@ -259,7 +379,6 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
     };
 
     loadVoices();
-
     if (synthRef.current.onvoiceschanged !== undefined) {
       synthRef.current.onvoiceschanged = loadVoices;
     }
@@ -268,7 +387,6 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      console.warn("Speech recognition is not supported in this browser.");
       setIsSupported(false);
       return;
     }
@@ -279,253 +397,223 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
     recognition.lang = "en-US";
 
     recognition.onresult = (event: any) => {
-      // Echo suppression: Ignore input while Aura is actively speaking through speakers
       if (isAuraSpeakingRef.current) return;
 
       let interim = "";
-      let finalChunk = "";
+      let newFinals = "";
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
         if (event.results[i].isFinal) {
-          finalChunk += transcript;
+          newFinals += " " + transcript;
         } else {
-          interim += transcript;
+          interim += " " + transcript;
         }
       }
 
-      const activeText = (accumulatedSpeechRef.current + " " + (finalChunk || interim)).trim();
-      setCurrentTranscript(activeText);
+      if (newFinals.trim()) {
+        accumulatedSpeechRef.current = `${accumulatedSpeechRef.current} ${newFinals}`
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+      latestInterimRef.current = interim.trim();
 
-      // Audio waveform simulation
-      setAudioLevel(Math.min(100, Math.max(20, activeText.length * 5)));
+      const livePreview = `${accumulatedSpeechRef.current} ${latestInterimRef.current}`
+        .replace(/\s+/g, " ")
+        .trim();
+      setCurrentTranscript(livePreview);
 
-      // 1. Browser emitted a definitive isFinal result
-      if (finalChunk.trim()) {
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current);
-          silenceTimerRef.current = null;
-        }
-        const fullSpoken = (accumulatedSpeechRef.current + " " + finalChunk).trim();
-        accumulatedSpeechRef.current = "";
-        setCurrentTranscript("");
-        setAudioLevel(0);
-        if (fullSpoken && onSpeechResultRef.current) {
-          onSpeechResultRef.current(fullSpoken);
-        }
-        return;
+      if (!micStreamRef.current && livePreview) {
+        setAudioLevel(Math.min(95, Math.max(22, livePreview.length * 3)));
       }
 
-      // 2. Browser only stream interim results (common on Chrome with background room noise)
-      // Use 1.2s silence detection debounce to auto-commit when candidate pauses speaking
-      if (interim.trim()) {
-        if (silenceTimerRef.current) {
-          clearTimeout(silenceTimerRef.current);
-        }
+      // Unified 1.4s pause debounce so natural multi-sentence answers stay together cleanly
+      if (livePreview) {
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = setTimeout(() => {
-          const autoCommitText = (accumulatedSpeechRef.current + " " + interim).trim();
-          if (autoCommitText.length > 0 && onSpeechResultRef.current && !isAuraSpeakingRef.current) {
-            accumulatedSpeechRef.current = "";
-            setCurrentTranscript("");
-            setAudioLevel(0);
-            onSpeechResultRef.current(autoCommitText);
-          }
-        }, 1200);
+          flushAccumulatedSpeech();
+        }, 1400);
       }
     };
 
     recognition.onerror = (event: any) => {
-      console.warn("Speech recognition warning/error:", event.error);
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         isListeningRef.current = false;
         setIsListening(false);
+        stopMicMeter();
       }
     };
 
     recognition.onend = () => {
-      // If recognition cycled while we had pending speech, commit it
-      if (accumulatedSpeechRef.current.trim() && onSpeechResultRef.current && !isAuraSpeakingRef.current) {
-        const pending = accumulatedSpeechRef.current.trim();
-        accumulatedSpeechRef.current = "";
-        setCurrentTranscript("");
-        setAudioLevel(0);
-        onSpeechResultRef.current(pending);
+      if (accumulatedSpeechRef.current.trim() && !isAuraSpeakingRef.current) {
+        flushAccumulatedSpeech();
       }
 
-      // Auto-restart continuous listening unless stopped or Aura is currently vocalizing
       if (isListeningRef.current && !isAuraSpeakingRef.current) {
         try {
           recognition.start();
-        } catch (e) {
-          // Already running
-        }
+        } catch {}
       }
     };
 
     recognitionRef.current = recognition;
 
     return () => {
-      if (silenceTimerRef.current) {
-        clearTimeout(silenceTimerRef.current);
-      }
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      stopMicMeter();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
-        } catch (e) {}
+        } catch {}
       }
-      if (synthRef.current) {
-        synthRef.current.cancel();
-      }
+      synthRef.current?.cancel();
     };
-  }, []);
+  }, [flushAccumulatedSpeech, stopMicMeter]);
 
-  // Text-To-Speech Output with Natural Cadence, Prosody & Chrome Heartbeat
   const speak = useCallback((rawText: string, emotion: AuraEmotion = "encouraging") => {
     if (typeof window === "undefined" || !synthRef.current || !rawText) return;
 
     const text = prepareSpeechText(rawText);
     if (!text) return;
 
-    // Flag Aura as actively vocalizing to prevent hearing her own voice through mic
+    const sessionId = ++speakSessionIdRef.current;
     isAuraSpeakingRef.current = true;
     setCurrentEmotion(emotion || "encouraging");
 
-    // Pause recognition during speech
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
-      } catch (e) {}
+      } catch {}
     }
 
-    const doSpeak = () => {
-      if (!synthRef.current) return;
+    const sentences = splitIntoSentences(text);
 
-      try {
-        if (synthRef.current.paused) {
-          synthRef.current.resume();
+    const finishSpeaking = () => {
+      if (sessionId !== speakSessionIdRef.current) return;
+      setIsSpeaking(false);
+      setAudioLevel(0);
+      setTimeout(() => {
+        if (sessionId !== speakSessionIdRef.current) return;
+        isAuraSpeakingRef.current = false;
+        if (isListeningRef.current && recognitionRef.current) {
+          try {
+            recognitionRef.current.start();
+          } catch {}
         }
-      } catch (e) {}
+      }, 320);
+    };
+
+    const speakNextSentence = (idx: number) => {
+      if (!synthRef.current || sessionId !== speakSessionIdRef.current) return;
+      if (idx >= sentences.length) {
+        finishSpeaking();
+        return;
+      }
 
       let voices = voicesRef.current;
       if (!voices || voices.length === 0) {
         voices = synthRef.current.getVoices() || [];
-        if (voices.length > 0) {
-          voicesRef.current = voices;
-        }
+        if (voices.length > 0) voicesRef.current = voices;
       }
 
-      const utterance = new SpeechSynthesisUtterance(text);
+      const utterance = new SpeechSynthesisUtterance(sentences[idx]);
       utterance.lang = "en-US";
 
-      // Modulate prosody: slower tempo and sweet melodious pitch, scaled by user multiplier
+      const profile = voiceProfileRef.current;
       const prosody = EMOTION_PROSODY[emotion] || EMOTION_PROSODY.encouraging;
+      const baseRate = profile?.baseRate ?? 0.94;
+      const basePitch = profile?.basePitch ?? 1.05;
       const mult = speechRateMultiplierRef.current || 1.0;
-      utterance.rate = Math.min(1.5, Math.max(0.6, prosody.rate * mult));
-      utterance.pitch = prosody.pitch;
+
+      utterance.rate = Math.min(1.5, Math.max(0.65, (baseRate + prosody.rateOffset) * mult));
+      utterance.pitch = Math.min(1.4, Math.max(0.7, basePitch + prosody.pitchOffset));
       utterance.volume = prosody.volume;
 
-      // Select user-chosen voice or sweet feminine voice
       if (voices.length > 0) {
         const chosenVoice = selectedVoiceURIRef.current
           ? voices.find((v) => v.voiceURI === selectedVoiceURIRef.current)
           : null;
-        const targetVoice = chosenVoice || selectBestSweetVoice(voices);
+        const targetVoice =
+          chosenVoice || selectBestVoiceForProfile(voices, voiceProfileRef.current);
         if (targetVoice) {
           utterance.voice = targetVoice;
           setActiveVoiceName(targetVoice.name);
         }
       }
 
-      activeUtteranceRef.current = utterance;
-
       utterance.onstart = () => {
+        if (sessionId !== speakSessionIdRef.current) return;
         setIsSpeaking(true);
-        setAudioLevel(65);
+        setAudioLevel(60);
       };
 
       utterance.onend = () => {
-        setIsSpeaking(false);
-        setAudioLevel(0);
-        activeUtteranceRef.current = null;
-        // 250ms room echo cooldown before reopening mic
-        setTimeout(() => {
-          isAuraSpeakingRef.current = false;
-          if (isListeningRef.current && recognitionRef.current) {
-            try {
-              recognitionRef.current.start();
-            } catch (e) {}
-          }
-        }, 250);
+        if (sessionId !== speakSessionIdRef.current) return;
+        setTimeout(() => speakNextSentence(idx + 1), 90);
       };
 
-      utterance.onerror = (e) => {
-        console.warn("Speech synthesis notice:", e);
-        setIsSpeaking(false);
-        setAudioLevel(0);
-        activeUtteranceRef.current = null;
-        setTimeout(() => {
-          isAuraSpeakingRef.current = false;
-          if (isListeningRef.current && recognitionRef.current) {
-            try {
-              recognitionRef.current.start();
-            } catch (e) {}
-          }
-        }, 250);
+      utterance.onerror = () => {
+        finishSpeaking();
       };
 
       try {
-        synthRef.current.resume();
+        if (synthRef.current.paused) synthRef.current.resume();
         synthRef.current.speak(utterance);
-      } catch (e) {
-        console.warn("Speech synthesis speak exception:", e);
-        isAuraSpeakingRef.current = false;
+      } catch {
+        finishSpeaking();
       }
     };
 
     if (synthRef.current.speaking || synthRef.current.pending) {
       synthRef.current.cancel();
-      setTimeout(doSpeak, 60);
+      setTimeout(() => speakNextSentence(0), 60);
     } else {
-      doSpeak();
+      speakNextSentence(0);
     }
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    speakSessionIdRef.current += 1;
     if (synthRef.current) {
       synthRef.current.cancel();
       setIsSpeaking(false);
       setAudioLevel(0);
-      activeUtteranceRef.current = null;
       isAuraSpeakingRef.current = false;
+      if (isListeningRef.current && recognitionRef.current) {
+        try {
+          recognitionRef.current.start();
+        } catch {}
+      }
     }
   }, []);
 
   const startListening = useCallback(() => {
     isListeningRef.current = true;
     setIsListening(true);
+    startMicMeter();
     if (!recognitionRef.current || isAuraSpeakingRef.current) return;
     try {
       recognitionRef.current.start();
-    } catch (e) {
-      // Already running
-    }
-  }, []);
+    } catch {}
+  }, [startMicMeter]);
 
   const stopListening = useCallback(() => {
     isListeningRef.current = false;
     setIsListening(false);
+    stopMicMeter();
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
     accumulatedSpeechRef.current = "";
+    latestInterimRef.current = "";
     setCurrentTranscript("");
     setAudioLevel(0);
     if (!recognitionRef.current) return;
     try {
       recognitionRef.current.stop();
-    } catch (e) {}
-  }, []);
+    } catch {}
+  }, [stopMicMeter]);
 
   const toggleListening = useCallback(() => {
     if (isListeningRef.current) {
@@ -535,20 +623,9 @@ export function useVoiceInterview({ onSpeechResult }: UseVoiceInterviewOptions =
     }
   }, [startListening, stopListening]);
 
-  // Manually commit whatever has been spoken so far without waiting for silence timer
   const commitCurrentSpeech = useCallback(() => {
-    if (silenceTimerRef.current) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
-    const textToCommit = currentTranscript.trim();
-    if (textToCommit && onSpeechResultRef.current) {
-      accumulatedSpeechRef.current = "";
-      setCurrentTranscript("");
-      setAudioLevel(0);
-      onSpeechResultRef.current(textToCommit);
-    }
-  }, [currentTranscript]);
+    flushAccumulatedSpeech();
+  }, [flushAccumulatedSpeech]);
 
   return {
     isSupported,

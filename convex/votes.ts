@@ -1,37 +1,45 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { api } from "./_generated/api";
 
 export const getVotes = query({
   args: {
     interviewId: v.id("interviews"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) {
+      return {
+        votes: [],
+        totalVotes: 0,
+        passCount: 0,
+        passPercentage: 0,
+        hasPassed: false,
+      };
+    }
+
     const votes = await ctx.db
       .query("votes")
-      .filter((q) => q.eq(q.field("interviewId"), args.interviewId))
+      .withIndex("by_interview", (q) => q.eq("interviewId", args.interviewId))
       .collect();
 
-    // Get the interview to check number of interviewers
     const interview = await ctx.db.get(args.interviewId);
     if (!interview) throw new Error("Interview not found");
 
     const totalVotes = votes.length;
-    const passCount = votes.filter(vote => vote.vote === "pass").length;
+    const passCount = votes.filter((vote) => vote.vote === "pass").length;
     const passPercentage = totalVotes > 0 ? (passCount / totalVotes) * 100 : 0;
-    
-    // If there are 1-2 interviewers, 1 pass vote is enough
-    // Otherwise, require majority (>50%)
-    const hasPassed = interview.interviewerIds.length <= 2 
-      ? passCount > 0 
-      : passPercentage > 50;
+
+    const hasPassed =
+      interview.interviewerIds.length <= 2
+        ? passCount > 0
+        : passPercentage > 50;
 
     return {
       votes,
       totalVotes,
       passCount,
       passPercentage,
-      hasPassed
+      hasPassed,
     };
   },
 });
@@ -39,83 +47,71 @@ export const getVotes = query({
 export const addVote = mutation({
   args: {
     interviewId: v.id("interviews"),
-    userId: v.string(),
+    userId: v.optional(v.string()),
     vote: v.union(v.literal("pass"), v.literal("fail")),
   },
   handler: async (ctx, args) => {
-    // Get the interview first to check its status
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Unauthorized");
+
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .first();
+
     const interview = await ctx.db.get(args.interviewId);
     if (!interview) throw new Error("Interview not found");
 
-    console.log("Current interview status:", interview.status);
-    console.log("Number of interviewers:", interview.interviewerIds.length);
+    if (
+      user?.role !== "interviewer" &&
+      !interview.interviewerIds.includes(identity.subject)
+    ) {
+      throw new Error("Only interviewers can vote on interviews");
+    }
 
-    // Check if user has already voted
+    if (interview.status === "scheduled" || interview.status === "live") {
+      throw new Error("Cannot finalize vote while interview is scheduled or live");
+    }
+
     const existingVote = await ctx.db
       .query("votes")
-      .filter((q) => 
-        q.and(
-          q.eq(q.field("interviewId"), args.interviewId),
-          q.eq(q.field("userId"), args.userId)
-        )
+      .withIndex("by_interview_user", (q) =>
+        q.eq("interviewId", args.interviewId).eq("userId", identity.subject)
       )
       .first();
 
     if (existingVote) {
-      throw new Error("User has already voted");
+      throw new Error("You have already voted on this interview");
     }
 
-    // Insert the vote
     const voteId = await ctx.db.insert("votes", {
       interviewId: args.interviewId,
-      userId: args.userId,
+      userId: identity.subject,
       vote: args.vote,
       createdAt: new Date().toISOString(),
     });
 
-    // Get all votes after adding the new vote
     const votes = await ctx.db
       .query("votes")
-      .filter((q) => q.eq(q.field("interviewId"), args.interviewId))
+      .withIndex("by_interview", (q) => q.eq("interviewId", args.interviewId))
       .collect();
 
     const totalVotes = votes.length;
-    const passCount = votes.filter(vote => vote.vote === "pass").length;
+    const passCount = votes.filter((vote) => vote.vote === "pass").length;
     const passPercentage = (passCount / totalVotes) * 100;
 
-    console.log("Total votes:", totalVotes);
-    console.log("Pass votes:", passCount);
-    console.log("Pass percentage:", passPercentage);
+    const hasPassed =
+      interview.interviewerIds.length <= 2
+        ? passCount > 0
+        : passPercentage > 50;
 
-    // Update interview status based on voting rules
-    // If there are 1-2 interviewers, 1 pass vote is enough
-    // Otherwise, require majority (>50%)
-    const hasPassed = interview.interviewerIds.length <= 2 
-      ? passCount > 0 
-      : passPercentage > 50;
-
-    console.log("Has passed:", hasPassed);
     const newStatus = hasPassed ? "succeeded" : "failed";
-    console.log("New status:", newStatus);
 
-    // Update the interview status using the updateInterviewStatus mutation
-    try {
-      await ctx.db.patch(args.interviewId, {
-        status: newStatus
-      });
-
-      // Verify the update
-      const updatedInterview = await ctx.db.get(args.interviewId);
-      console.log("Updated interview:", updatedInterview);
-
-      if (updatedInterview?.status !== newStatus) {
-        throw new Error("Status update failed to persist");
-      }
-    } catch (error) {
-      console.error("Error updating status:", error);
-      throw error;
-    }
+    await ctx.db.patch(args.interviewId, {
+      status: newStatus,
+      endTime: interview.endTime ?? Date.now(),
+    });
 
     return voteId;
   },
-}); 
+});

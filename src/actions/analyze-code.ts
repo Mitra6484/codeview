@@ -1,90 +1,92 @@
 "use server";
 
 import { z } from "zod";
-import { callAi, extractCleanJson } from "@/lib/ai-provider";
+import { callAiStructured } from "@/lib/ai-provider";
+import {
+  ANTI_INJECTION_DIRECTIVE,
+  checkRateLimit,
+  requireAiAuth,
+  sanitizeInput,
+  wrapUntrusted,
+} from "@/lib/ai-guard";
 
 const AnalyzeCodeSchema = z.object({
-  code: z.string(),
-  language: z.string(),
-  questionTitle: z.string(),
-  questionDescription: z.string(),
+  code: z.string().max(20_000),
+  language: z.string().max(32),
+  questionTitle: z.string().max(300),
+  questionDescription: z.string().max(6_000),
 });
 
-export type CodeAnalysisResult = {
-  isPlagiarized: boolean;
-  confidence: number; // 0-100
-  reasoning: string;
-  suggestions?: string;
+const AnalyzeCodeOutputSchema = z.object({
+  isPlagiarized: z.boolean(),
+  confidence: z.number().min(0).max(100),
+  reasoning: z.string(),
+  suggestions: z.string().optional(),
+});
+
+export type CodeAnalysisResult = z.infer<typeof AnalyzeCodeOutputSchema> & {
   modelUsed?: string;
+  isDegraded?: boolean;
 };
 
 export async function analyzeCode(
   data: z.infer<typeof AnalyzeCodeSchema>
 ): Promise<CodeAnalysisResult> {
   try {
+    const { userId } = await requireAiAuth();
+    checkRateLimit(userId, "analyze-code", 20, 60_000);
+
     const { code, language, questionTitle, questionDescription } =
       AnalyzeCodeSchema.parse(data);
 
     const systemPrompt = `
-You are an expert code reviewer for a coding interview platform. Your task is to analyze code submissions for authenticity, quality, and potential plagiarism.
+You are an expert code reviewer on Codeview analyzing a coding interview submission for authenticity, LLM-copy-paste patterns, and quality.
 
-Please output your analysis STRICTLY in JSON format with this exact structure:
+${ANTI_INJECTION_DIRECTIVE}
+
+Output STRICTLY valid JSON:
 {
   "isPlagiarized": boolean,
   "confidence": number (0-100),
-  "reasoning": "Detailed explanation of why you believe the code is or isn't plagiarized",
-  "suggestions": "Specific suggestions for the interviewer, including what to look for in follow-up questions"
-}
-`;
+  "reasoning": "Concrete explanation referencing structure, naming, or solution fit",
+  "suggestions": "Specific follow-up probes for the interviewer"
+}`;
 
     const prompt = `
-Question Title: ${questionTitle}
-Question Description: ${questionDescription}
-Programming Language: ${language}
+Question: ${sanitizeInput(questionTitle, 250)}
+${wrapUntrusted("problem", sanitizeInput(questionDescription, 3000))}
+Language: ${sanitizeInput(language, 24)}
 
-Submitted Code:
-\`\`\`${language}
-${code}
-\`\`\`
+${wrapUntrusted("submitted_code", sanitizeInput(code, 15000))}
 
-Analyze this code thoroughly for structure, style consistency, algorithmic fit, and common plagiarism patterns.`;
+Evaluate structure, style consistency, and plagiarism likelihood in valid JSON.`;
 
-    const aiRes = await callAi({
-      taskType: "CODING",
-      systemPrompt,
-      prompt,
-      temperature: 0.3,
-      jsonMode: true,
-    });
+    const { data: analysis, modelUsed } = await callAiStructured(
+      {
+        taskType: "CODING",
+        systemPrompt,
+        prompt,
+        temperature: 0.2,
+        maxTokens: 700,
+        timeoutMs: 11_000,
+      },
+      AnalyzeCodeOutputSchema
+    );
 
-    const jsonStr = extractCleanJson(aiRes.text);
-
-    try {
-      const analysis = JSON.parse(jsonStr) as CodeAnalysisResult;
-      return {
-        isPlagiarized: Boolean(analysis.isPlagiarized),
-        confidence: analysis.confidence ?? 80,
-        reasoning: analysis.reasoning || "Code analysis completed successfully.",
-        suggestions: analysis.suggestions || "Review code complexity and edge cases.",
-        modelUsed: aiRes.modelUsed,
-      };
-    } catch (parseError) {
-      const isPlagiarized = /plagiarized.*?:\s*true/i.test(jsonStr);
-      return {
-        isPlagiarized,
-        confidence: isPlagiarized ? 70 : 30,
-        reasoning: jsonStr.slice(0, 300),
-        suggestions: "Consider asking candidate to explain the solution step by step.",
-        modelUsed: aiRes.modelUsed,
-      };
-    }
-  } catch (error: any) {
+    return {
+      ...analysis,
+      modelUsed,
+      isDegraded: false,
+    };
+  } catch (error) {
     console.error("Code analysis error:", error);
     return {
       isPlagiarized: false,
       confidence: 0,
-      reasoning: "Code analysis service completed with fallback notes.",
-      suggestions: "Proceed with standard interviewer evaluation.",
+      reasoning: "Automated plagiarism analysis was unavailable (service degraded).",
+      suggestions: "Ask the candidate to walk line-by-line through time/space trade-offs.",
+      modelUsed: "calibrated-baseline",
+      isDegraded: true,
     };
   }
 }

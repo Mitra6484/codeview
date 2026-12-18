@@ -214,7 +214,7 @@ export default function AddQuestionDialog({ open, onOpenChange, questionToEdit }
                           className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 flex items-center gap-1"
                         >
                           <img
-                            src={language.icon || "/placeholder.svg"}
+                            src={language.icon || "/python.png"}
                             alt={language.name}
                             className="w-4 h-4 object-contain"
                           />
