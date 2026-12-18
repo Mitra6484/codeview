@@ -202,7 +202,7 @@ export default function MockInterviewPage() {
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       },
     ]);
-    speak(welcome, "encouraging");
+    speak(welcome, "encouraging", p.voiceProfile);
   };
 
   // Handle question change

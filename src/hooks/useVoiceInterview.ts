@@ -17,10 +17,10 @@ export interface EmotionProsodyConfig {
 }
 
 export const EMOTION_PROSODY: Record<AuraEmotion, EmotionProsodyConfig> = {
-  celebratory: { pitchOffset: 0.06, rateOffset: 0.03, volume: 1.0 },
-  encouraging: { pitchOffset: 0.03, rateOffset: 0.0, volume: 1.0 },
-  curious: { pitchOffset: 0.02, rateOffset: -0.01, volume: 0.98 },
-  empathetic: { pitchOffset: -0.02, rateOffset: -0.06, volume: 0.96 },
+  celebratory: { pitchOffset: 0.04, rateOffset: 0.03, volume: 1.0 },
+  encouraging: { pitchOffset: 0.02, rateOffset: 0.0, volume: 1.0 },
+  curious: { pitchOffset: 0.015, rateOffset: -0.01, volume: 0.98 },
+  empathetic: { pitchOffset: -0.02, rateOffset: -0.05, volume: 0.96 },
   analytical: { pitchOffset: 0.0, rateOffset: 0.01, volume: 1.0 },
 };
 
@@ -43,6 +43,7 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/^[*\-+]\s+/gm, "")
     .replace(/^\d+\.\s+/gm, "");
 
+  // Algorithmic Big-O & common CS terms
   text = text
     .replace(/O\(\s*1\s*\)/gi, "O of one")
     .replace(/O\(\s*n\s*\^\s*2\s*\)/gi, "O of N squared")
@@ -50,13 +51,24 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/O\(\s*log\s*n\s*\)/gi, "O of log N")
     .replace(/O\(\s*n\s*\)/gi, "O of N")
     .replace(/O\(\s*m\s*\*\s*n\s*\)/gi, "O of M times N")
-    .replace(/O\(\s*2\s*\^\s*n\s*\)/gi, "O of two to the N");
+    .replace(/O\(\s*v\s*\+\s*e\s*\)/gi, "O of V plus E")
+    .replace(/O\(\s*2\s*\^\s*n\s*\)/gi, "O of two to the N")
+    .replace(/\bBFS\b/g, "B F S")
+    .replace(/\bDFS\b/g, "D F S")
+    .replace(/\bLRU\b/g, "L R U")
+    .replace(/\bQPS\b/g, "Q P S")
+    .replace(/\bAPI\b/g, "A P I")
+    .replace(/\bSQL\b/g, "sequel");
 
+  // Code operators & punctuation that cause harsh TTS stumbles
   text = text
+    .replace(/\s*—\s*/g, ", ")
     .replace(/===/g, " equals ")
     .replace(/!==/g, " does not equal ")
     .replace(/==/g, " equals ")
     .replace(/!=/g, " is not equal to ")
+    .replace(/>=/g, " is greater than or equal to ")
+    .replace(/<=/g, " is less than or equal to ")
     .replace(/=>/g, " returns ")
     .replace(/&&/g, " and ")
     .replace(/\|\|/g, " or ")
@@ -68,17 +80,21 @@ export function prepareSpeechText(rawText: string): string {
     .replace(/\[\s*j\s*\]/g, " at index j")
     .replace(/\[\s*k\s*\]/g, " at index k");
 
+  // Natural conversational contractions
   text = text
     .replace(/\bI am\b/g, "I'm")
     .replace(/\bWe will\b/g, "We'll")
     .replace(/\bwe will\b/g, "we'll")
     .replace(/\bYou will\b/g, "You'll")
     .replace(/\byou will\b/g, "you'll")
+    .replace(/\bYou are\b/g, "You're")
+    .replace(/\byou are\b/g, "you're")
     .replace(/\bIt is\b/g, "It's")
     .replace(/\bit is\b/g, "it's")
     .replace(/\bThat is\b/g, "That's")
     .replace(/\bthat is\b/g, "that's")
     .replace(/\bdo not\b/g, "don't")
+    .replace(/\bdoes not\b/g, "doesn't")
     .replace(/\bcannot\b/g, "can't")
     .replace(/\bLet us\b/g, "Let's")
     .replace(/\blet us\b/g, "let's")
@@ -129,9 +145,11 @@ const MALE_KEYWORDS = [
   "aaron",
   "matthew",
   "daniel",
+  "jamie",
   "liam",
   "arthur",
   "oliver",
+  "male",
 ];
 
 export function selectBestVoiceForProfile(
@@ -242,6 +260,7 @@ export function useVoiceInterview({
   const isListeningRef = useRef<boolean>(false);
   const isAuraSpeakingRef = useRef<boolean>(false);
   const speakSessionIdRef = useRef<number>(0);
+  const keepAliveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const accumulatedSpeechRef = useRef<string>("");
   const latestInterimRef = useRef<string>("");
@@ -253,6 +272,13 @@ export function useVoiceInterview({
   const micStreamRef = useRef<MediaStream | null>(null);
   const meterRafRef = useRef<number | null>(null);
   const bargeInCounterRef = useRef<number>(0);
+
+  const stopKeepAlive = useCallback(() => {
+    if (keepAliveTimerRef.current) {
+      clearInterval(keepAliveTimerRef.current);
+      keepAliveTimerRef.current = null;
+    }
+  }, []);
 
   const flushAccumulatedSpeech = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -319,11 +345,11 @@ export function useVoiceInterview({
         if (!isAuraSpeakingRef.current) {
           setAudioLevel(normalized);
         } else if (normalized > 58) {
-          // Real user barge-in detection across sustained frames
           bargeInCounterRef.current += 1;
           if (bargeInCounterRef.current >= 8) {
             bargeInCounterRef.current = 0;
             speakSessionIdRef.current += 1;
+            stopKeepAlive();
             synthRef.current?.cancel();
             isAuraSpeakingRef.current = false;
             setIsSpeaking(false);
@@ -342,11 +368,11 @@ export function useVoiceInterview({
 
       meterRafRef.current = requestAnimationFrame(tick);
     } catch {
-      // Permission declined or unavailable; fall back to Web Speech API only
+      // Permission declined or unavailable
     }
-  }, []);
+  }, [stopKeepAlive]);
 
-  // Re-pick ideal voice automatically when persona voiceProfile changes (unless manually overridden)
+  // Re-pick ideal voice automatically when persona voiceProfile changes
   useEffect(() => {
     if (voicesRef.current.length === 0) return;
     const best = selectBestVoiceForProfile(voicesRef.current, voiceProfile);
@@ -427,7 +453,6 @@ export function useVoiceInterview({
         setAudioLevel(Math.min(95, Math.max(22, livePreview.length * 3)));
       }
 
-      // Unified 1.4s pause debounce so natural multi-sentence answers stay together cleanly
       if (livePreview) {
         if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = setTimeout(() => {
@@ -460,6 +485,7 @@ export function useVoiceInterview({
 
     return () => {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      stopKeepAlive();
       stopMicMeter();
       if (recognitionRef.current) {
         try {
@@ -468,112 +494,148 @@ export function useVoiceInterview({
       }
       synthRef.current?.cancel();
     };
-  }, [flushAccumulatedSpeech, stopMicMeter]);
+  }, [flushAccumulatedSpeech, stopMicMeter, stopKeepAlive]);
 
-  const speak = useCallback((rawText: string, emotion: AuraEmotion = "encouraging") => {
-    if (typeof window === "undefined" || !synthRef.current || !rawText) return;
+  const speak = useCallback(
+    (
+      rawText: string,
+      emotion: AuraEmotion = "encouraging",
+      overrideProfile?: PersonaVoiceProfile
+    ) => {
+      if (typeof window === "undefined" || !synthRef.current || !rawText) return;
 
-    const text = prepareSpeechText(rawText);
-    if (!text) return;
+      const text = prepareSpeechText(rawText);
+      if (!text) return;
 
-    const sessionId = ++speakSessionIdRef.current;
-    isAuraSpeakingRef.current = true;
-    setCurrentEmotion(emotion || "encouraging");
+      const sessionId = ++speakSessionIdRef.current;
+      isAuraSpeakingRef.current = true;
+      setCurrentEmotion(emotion || "encouraging");
+      stopKeepAlive();
 
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-    }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
 
-    const sentences = splitIntoSentences(text);
+      const sentences = splitIntoSentences(text);
+      const activeProfile = overrideProfile || voiceProfileRef.current;
 
-    const finishSpeaking = () => {
-      if (sessionId !== speakSessionIdRef.current) return;
-      setIsSpeaking(false);
-      setAudioLevel(0);
-      setTimeout(() => {
-        if (sessionId !== speakSessionIdRef.current) return;
-        isAuraSpeakingRef.current = false;
-        if (isListeningRef.current && recognitionRef.current) {
-          try {
-            recognitionRef.current.start();
-          } catch {}
+      // Chromium speechSynthesis keep-alive every 9s prevents silent playback stalls
+      keepAliveTimerRef.current = setInterval(() => {
+        if (synthRef.current?.speaking && !synthRef.current.paused) {
+          synthRef.current.pause();
+          synthRef.current.resume();
         }
-      }, 320);
-    };
+      }, 9_000);
 
-    const speakNextSentence = (idx: number) => {
-      if (!synthRef.current || sessionId !== speakSessionIdRef.current) return;
-      if (idx >= sentences.length) {
-        finishSpeaking();
-        return;
-      }
+      const finishSpeaking = () => {
+        if (sessionId !== speakSessionIdRef.current) return;
+        stopKeepAlive();
+        setIsSpeaking(false);
+        setAudioLevel(0);
+        setTimeout(() => {
+          if (sessionId !== speakSessionIdRef.current) return;
+          isAuraSpeakingRef.current = false;
+          if (isListeningRef.current && recognitionRef.current) {
+            try {
+              recognitionRef.current.start();
+            } catch {}
+          }
+        }, 320);
+      };
 
-      let voices = voicesRef.current;
-      if (!voices || voices.length === 0) {
-        voices = synthRef.current.getVoices() || [];
-        if (voices.length > 0) voicesRef.current = voices;
-      }
-
-      const utterance = new SpeechSynthesisUtterance(sentences[idx]);
-      utterance.lang = "en-US";
-
-      const profile = voiceProfileRef.current;
-      const prosody = EMOTION_PROSODY[emotion] || EMOTION_PROSODY.encouraging;
-      const baseRate = profile?.baseRate ?? 0.94;
-      const basePitch = profile?.basePitch ?? 1.05;
-      const mult = speechRateMultiplierRef.current || 1.0;
-
-      utterance.rate = Math.min(1.5, Math.max(0.65, (baseRate + prosody.rateOffset) * mult));
-      utterance.pitch = Math.min(1.4, Math.max(0.7, basePitch + prosody.pitchOffset));
-      utterance.volume = prosody.volume;
-
-      if (voices.length > 0) {
-        const chosenVoice = selectedVoiceURIRef.current
-          ? voices.find((v) => v.voiceURI === selectedVoiceURIRef.current)
-          : null;
-        const targetVoice =
-          chosenVoice || selectBestVoiceForProfile(voices, voiceProfileRef.current);
-        if (targetVoice) {
-          utterance.voice = targetVoice;
-          setActiveVoiceName(targetVoice.name);
+      const speakNextSentence = (idx: number) => {
+        if (!synthRef.current || sessionId !== speakSessionIdRef.current) return;
+        if (idx >= sentences.length) {
+          finishSpeaking();
+          return;
         }
+
+        let voices = voicesRef.current;
+        if (!voices || voices.length === 0) {
+          voices = synthRef.current.getVoices() || [];
+          if (voices.length > 0) voicesRef.current = voices;
+        }
+
+        const sentenceText = sentences[idx];
+        const utterance = new SpeechSynthesisUtterance(sentenceText);
+        utterance.lang = "en-US";
+
+        const prosody = EMOTION_PROSODY[emotion] || EMOTION_PROSODY.encouraging;
+        const baseRate = activeProfile?.baseRate ?? 0.94;
+        const basePitch = activeProfile?.basePitch ?? 1.02;
+        const mult = speechRateMultiplierRef.current || 1.0;
+
+        const isQuestion = sentenceText.endsWith("?");
+        const isFinalSentence = idx === sentences.length - 1 && sentences.length > 1;
+        const questionLift = isQuestion ? (activeProfile?.questionPitchLift ?? 0.025) : 0;
+        const closingRelax = isFinalSentence ? -0.025 : 0;
+
+        utterance.rate = Math.min(
+          1.45,
+          Math.max(0.7, (baseRate + prosody.rateOffset + closingRelax) * mult)
+        );
+        utterance.pitch = Math.min(
+          1.3,
+          Math.max(0.75, basePitch + prosody.pitchOffset + questionLift)
+        );
+        utterance.volume = prosody.volume;
+
+        if (voices.length > 0) {
+          const chosenVoice =
+            !overrideProfile && selectedVoiceURIRef.current
+              ? voices.find((v) => v.voiceURI === selectedVoiceURIRef.current)
+              : null;
+          const targetVoice =
+            chosenVoice || selectBestVoiceForProfile(voices, activeProfile);
+          if (targetVoice) {
+            utterance.voice = targetVoice;
+            setActiveVoiceName(targetVoice.name);
+          }
+        }
+
+        utterance.onstart = () => {
+          if (sessionId !== speakSessionIdRef.current) return;
+          setIsSpeaking(true);
+          setAudioLevel(60);
+        };
+
+        utterance.onend = () => {
+          if (sessionId !== speakSessionIdRef.current) return;
+          const basePause = activeProfile?.sentencePauseMs ?? 170;
+          const pauseMs =
+            sentenceText.endsWith("?") || sentenceText.endsWith("...")
+              ? basePause + 55
+              : basePause;
+          setTimeout(() => speakNextSentence(idx + 1), pauseMs);
+        };
+
+        utterance.onerror = () => {
+          finishSpeaking();
+        };
+
+        try {
+          if (synthRef.current.paused) synthRef.current.resume();
+          synthRef.current.speak(utterance);
+        } catch {
+          finishSpeaking();
+        }
+      };
+
+      if (synthRef.current.speaking || synthRef.current.pending) {
+        synthRef.current.cancel();
+        setTimeout(() => speakNextSentence(0), 60);
+      } else {
+        speakNextSentence(0);
       }
-
-      utterance.onstart = () => {
-        if (sessionId !== speakSessionIdRef.current) return;
-        setIsSpeaking(true);
-        setAudioLevel(60);
-      };
-
-      utterance.onend = () => {
-        if (sessionId !== speakSessionIdRef.current) return;
-        setTimeout(() => speakNextSentence(idx + 1), 90);
-      };
-
-      utterance.onerror = () => {
-        finishSpeaking();
-      };
-
-      try {
-        if (synthRef.current.paused) synthRef.current.resume();
-        synthRef.current.speak(utterance);
-      } catch {
-        finishSpeaking();
-      }
-    };
-
-    if (synthRef.current.speaking || synthRef.current.pending) {
-      synthRef.current.cancel();
-      setTimeout(() => speakNextSentence(0), 60);
-    } else {
-      speakNextSentence(0);
-    }
-  }, []);
+    },
+    [stopKeepAlive]
+  );
 
   const stopSpeaking = useCallback(() => {
     speakSessionIdRef.current += 1;
+    stopKeepAlive();
     if (synthRef.current) {
       synthRef.current.cancel();
       setIsSpeaking(false);
@@ -585,7 +647,7 @@ export function useVoiceInterview({
         } catch {}
       }
     }
-  }, []);
+  }, [stopKeepAlive]);
 
   const startListening = useCallback(() => {
     isListeningRef.current = true;

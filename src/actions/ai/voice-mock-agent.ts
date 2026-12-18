@@ -205,9 +205,7 @@ Respond as ${persona.name} in valid JSON.`;
     console.warn("Aura live turn degraded fallback:", error?.message || error);
     const isStuck = /don't know|not sure|stuck|help|confused/i.test(rawInput?.userSpeech || "");
     return {
-      spokenResponse: isStuck
-        ? "No worries at all. Let's simplify it first—if you only had to get a correct answer without worrying about speed, how would you brute-force this?"
-        : "Got it. Walk me through the exact invariant you're relying on there, and what happens on an empty or duplicate input.",
+      spokenResponse: isStuck ? persona.fallbackStuck : persona.fallbackProbe,
       thoughtSummary: "Degraded local fallback (AI provider timed out or unavailable).",
       emotion: isStuck ? "empathetic" : "curious",
       stage: fallbackPhase,
