@@ -13,7 +13,7 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
       setIsCopying(true);
       await navigator.clipboard.writeText(recording.url);
       toast.success("Recording link copied to clipboard");
-    } catch (error) {
+    } catch {
       toast.error("Failed to copy link to clipboard");
     } finally {
       setIsCopying(false);
@@ -21,7 +21,7 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
   };
 
   const formattedStartTime = recording.start_time
-    ? format(new Date(recording.start_time), "MMM d, yyyy, hh:mm a")
+    ? format(new Date(recording.start_time), "MMM d, yyyy · hh:mm a")
     : "Unknown";
 
   const duration =
@@ -30,51 +30,48 @@ function RecordingCard({ recording }: { recording: CallRecording }) {
       : "Unknown duration";
 
   return (
-    <div className="glass-card rounded-2xl border border-white/10 hover:border-indigo-500/30 transition-all duration-300 shadow-xl overflow-hidden flex flex-col justify-between group">
-      <div className="p-5 pb-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center text-xs font-mono text-slate-300 gap-2">
-            <CalendarIcon className="h-3.5 w-3.5 text-indigo-400" />
-            <span>{formattedStartTime}</span>
-          </div>
-          <div className="flex items-center text-xs font-mono text-indigo-300 gap-1.5 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20">
-            <ClockIcon className="h-3 w-3" />
-            <span>{duration}</span>
-          </div>
+    <div className="surface-card rounded-xl overflow-hidden flex flex-col justify-between group">
+      <div className="p-4 pb-3 flex items-center justify-between font-mono text-[11px]">
+        <div className="flex items-center text-zinc-400 gap-1.5">
+          <CalendarIcon className="h-3.5 w-3.5 text-zinc-500" />
+          <span>{formattedStartTime}</span>
+        </div>
+        <div className="flex items-center text-emerald-300 gap-1 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25">
+          <ClockIcon className="h-3 w-3" />
+          <span>{duration}</span>
         </div>
       </div>
 
-      <div className="px-5">
+      <div className="px-4">
         <button
           type="button"
-          className="w-full aspect-video rounded-xl relative overflow-hidden bg-gradient-to-tr from-slate-950 via-slate-900 to-indigo-950/40 border border-white/10 flex items-center justify-center cursor-pointer group/thumb focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="w-full aspect-video rounded-lg relative overflow-hidden bg-[#09090d] border border-white/[0.08] flex items-center justify-center cursor-pointer group/thumb focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
           onClick={() => window.open(recording.url, "_blank")}
           aria-label="Play interview recording"
         >
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-indigo-500/10 via-transparent to-transparent pointer-events-none" />
-          <div className="size-12 rounded-full glass-surface border border-white/20 flex items-center justify-center group-hover/thumb:scale-110 group-hover/thumb:bg-indigo-600 group-hover/thumb:border-indigo-400 transition-all shadow-lg text-white">
-            <PlayIcon className="size-5 fill-white ml-0.5" />
+          <div className="size-11 rounded-full bg-zinc-100 text-zinc-950 flex items-center justify-center group-hover/thumb:scale-105 transition-transform shadow-md">
+            <PlayIcon className="size-4 fill-zinc-950 ml-0.5" />
           </div>
         </button>
       </div>
 
-      <div className="p-5 pt-4 flex gap-2">
+      <div className="p-4 pt-3 flex gap-2 font-mono">
         <button
-          className="flex-1 glass-btn-primary py-2.5 px-4 rounded-xl text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-indigo-500/20"
+          className="flex-1 bg-zinc-100 hover:bg-white text-zinc-950 py-2 px-4 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors"
           onClick={() => window.open(recording.url, "_blank")}
         >
-          <PlayIcon className="size-3.5 fill-white" />
-          <span>Play Recording</span>
+          <PlayIcon className="size-3.5 fill-zinc-950" />
+          <span>play_recording()</span>
         </button>
         <button
-          className="glass-btn-secondary p-2.5 rounded-xl text-slate-300 hover:text-white cursor-pointer border border-white/10"
+          className="p-2 rounded-lg border border-white/10 hover:border-white/25 bg-[#09090d] text-zinc-300 hover:text-white cursor-pointer"
           onClick={handleCopyLink}
           disabled={isCopying}
           title="Copy Link"
           aria-label="Copy recording link"
         >
           {isCopying ? (
-            <Loader2Icon className="size-4 animate-spin text-indigo-400" />
+            <Loader2Icon className="size-4 animate-spin text-emerald-400" />
           ) : (
             <CopyIcon className="size-4" />
           )}

@@ -187,14 +187,13 @@ export function NotificationBell() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative rounded-xl hover:bg-white/10 transition-colors"
+          className="relative rounded-md hover:bg-white/[0.06] transition-colors h-8 w-8"
           aria-label="Open notifications"
         >
-          <Bell className="h-4 w-4 text-slate-300" />
+          <Bell className="h-4 w-4 text-zinc-300" />
           {unreadCount !== undefined && unreadCount > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 px-1 items-center justify-center">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-              <span className="relative inline-flex items-center justify-center rounded-full h-4 min-w-4 px-1 bg-gradient-to-r from-rose-500 to-indigo-600 text-[10px] font-extrabold text-white shadow-lg">
+              <span className="relative inline-flex items-center justify-center rounded-full h-4 min-w-4 px-1 bg-emerald-500 text-[10px] font-mono font-bold text-zinc-950">
                 {unreadCount > 9 ? "9+" : unreadCount}
               </span>
             </span>
@@ -203,18 +202,18 @@ export function NotificationBell() {
       </PopoverTrigger>
 
       <PopoverContent
-        className="w-[calc(100vw-1.5rem)] sm:w-[380px] p-0 rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-white"
+        className="w-[calc(100vw-1.5rem)] sm:w-[380px] p-0 rounded-xl border border-white/12 bg-[#0c0c10] shadow-2xl overflow-hidden text-zinc-100"
         align="end"
         sideOffset={8}
       >
         {/* HEADER */}
-        <div className="p-3.5 border-b border-white/10 bg-slate-900/60 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h4 className="text-xs font-bold tracking-tight text-white flex items-center gap-1.5">
-              <span>Notifications</span>
+        <div className="p-3.5 border-b border-white/[0.08] bg-[#101016] flex items-center justify-between">
+          <div className="flex items-center gap-2 font-mono">
+            <h4 className="text-xs font-bold tracking-tight text-zinc-100 flex items-center gap-1.5">
+              <span>notifications</span>
               {unreadCount !== undefined && unreadCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-indigo-500/20 text-indigo-300 text-[10px] font-mono font-semibold border border-indigo-500/30">
-                  {unreadCount} unread
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold border border-emerald-500/30">
+                  {unreadCount} new
                 </span>
               )}
             </h4>
@@ -262,21 +261,21 @@ export function NotificationBell() {
         </div>
 
         {/* CATEGORY TABS */}
-        <div className="flex items-center gap-1 px-3 py-2 border-b border-white/5 bg-slate-900/30 text-[11px] overflow-x-auto">
+        <div className="flex items-center gap-1 px-3 py-2 border-b border-white/[0.06] bg-[#09090d] font-mono text-[11px] overflow-x-auto">
           {[
-            { id: "all", label: "All" },
-            { id: "interviews", label: "Interviews" },
-            { id: "results", label: "Scorecards" },
-            { id: "system", label: "System" },
+            { id: "all", label: "all" },
+            { id: "interviews", label: "interviews" },
+            { id: "results", label: "scorecards" },
+            { id: "system", label: "system" },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as FilterTab)}
               className={cn(
-                "px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap",
+                "px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer whitespace-nowrap",
                 activeTab === tab.id
-                  ? "bg-indigo-600 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-white/5"
+                  ? "bg-zinc-100 text-zinc-950 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
               )}
             >
               {tab.label}

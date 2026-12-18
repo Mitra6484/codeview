@@ -270,55 +270,55 @@ function InterviewScheduleUI() {
   });
 
   return (
-      <div className="container max-w-7xl mx-auto py-10 px-4 space-y-8">
+      <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 space-y-8">
         {isCandidate && (
-          <div className="glass-card p-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+          <div className="surface-card p-4 rounded-xl border border-emerald-500/25 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-400 flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
                 <CalendarIconLucide className="w-4 h-4" />
               </div>
               <div>
-                <span className="text-xs font-semibold text-emerald-300">Candidate Sessions View</span>
-                <p className="text-[11px] text-slate-400">
-                  Showing sessions you are scheduled to attend. Switch to Interviewer Mode if you need to dispatch new invitations.
+                <span className="font-mono text-xs font-semibold text-emerald-300">candidate_sessions_view</span>
+                <p className="text-xs text-zinc-400">
+                  Showing sessions you are scheduled to attend. Switch to Interviewer Mode to schedule invitations.
                 </p>
               </div>
             </div>
             <button
               onClick={() => switchRole("interviewer")}
-              className="glass-btn-primary px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white shrink-0 cursor-pointer shadow-md shadow-emerald-500/20"
+              className="px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-mono text-xs font-semibold shrink-0 cursor-pointer transition-colors"
             >
-              Switch to Interviewer Mode
+              switch_to_interviewer()
             </button>
           </div>
         )}
 
         <motion.div 
-          initial={{ opacity: 0, y: -20 }}
+          initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-card p-6 sm:p-8 rounded-3xl border border-white/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+          className="surface-card p-6 sm:p-8 rounded-xl flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4"
         >
           {/* HEADER INFO */}
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full glass-surface text-xs font-mono text-indigo-400 mb-2 border border-indigo-500/20">
-              <span>Calendar & Sessions</span>
+          <div className="space-y-1.5">
+            <div className="font-mono text-[11px] text-emerald-400">
+              03 // SCHEDULE_SESSIONS
             </div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Interview Sessions</h1>
-            <p className="text-sm text-slate-400 mt-1">Schedule live video sessions, assign interviewers, and manage appointments</p>
+            <h1 className="font-mono text-2xl sm:text-3xl font-bold text-zinc-100 tracking-tight">Interview Sessions</h1>
+            <p className="text-xs sm:text-sm text-zinc-400">Schedule live video sessions, assign interviewers, and manage appointments</p>
           </div>
 
           {/* ACTION BUTTON / DIALOG */}
           {isInterviewer ? (
             <Dialog open={open} onOpenChange={setOpen}>
               <DialogTrigger asChild>
-                <button className="glass-btn-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-500/25">
-                  Schedule Interview
+                <button className="px-4 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-mono text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors">
+                  schedule_interview()
                 </button>
               </DialogTrigger>
 
-              <DialogContent className="glass-modal rounded-3xl sm:max-w-[540px] max-h-[85vh] overflow-y-auto text-white">
+              <DialogContent className="bg-[#0c0c10] border border-white/12 rounded-xl sm:max-w-[540px] max-h-[85vh] overflow-y-auto text-zinc-100">
                 <DialogHeader>
-                  <DialogTitle className="text-xl font-bold text-white">{editingInterview ? "Edit Interview Session" : "Schedule Interview Session"}</DialogTitle>
+                  <DialogTitle className="font-mono text-lg font-bold text-zinc-100">{editingInterview ? "edit_interview_session" : "schedule_interview_session"}</DialogTitle>
                 </DialogHeader>
                 <div className="space-y-4 py-4 text-xs">
                   {/* INTERVIEW TITLE */}
@@ -443,9 +443,9 @@ function InterviewScheduleUI() {
                 </div>
 
                 {/* ACTION BUTTONS */}
-                <div className="flex justify-end gap-3 pt-4 border-t border-white/10">
+                <div className="flex justify-end gap-3 pt-4 border-t border-white/[0.08] font-mono">
                   <button
-                    className="glass-btn-secondary px-4 py-2 rounded-xl text-xs text-slate-300 hover:text-white cursor-pointer"
+                    className="px-4 py-2 rounded-lg border border-white/10 bg-[#101016] text-xs text-zinc-300 hover:text-white cursor-pointer"
                     onClick={() => {
                       setOpen(false);
                       setEditingInterview(null);
@@ -459,20 +459,20 @@ function InterviewScheduleUI() {
                       });
                     }}
                   >
-                    Cancel
+                    cancel
                   </button>
                   <button
                     onClick={handleSubmit}
                     disabled={isCreating}
-                    className="glass-btn-primary px-5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-500/25 disabled:opacity-50"
+                    className="px-5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {isCreating ? (
                       <>
                         <Loader2Icon className="mr-1 size-3.5 animate-spin" />
-                        {editingInterview ? "Updating..." : "Scheduling..."}
+                        {editingInterview ? "updating..." : "scheduling..."}
                       </>
                     ) : (
-                      editingInterview ? "Update Interview" : "Schedule Interview"
+                      editingInterview ? "update_interview()" : "schedule_interview()"
                     )}
                   </button>
                 </div>
@@ -482,10 +482,10 @@ function InterviewScheduleUI() {
           ) : (
             <button
               onClick={() => switchRole("interviewer")}
-              className="glass-btn-secondary px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-200 hover:text-white flex items-center gap-2 cursor-pointer border border-white/10"
+              className="px-4 py-2 rounded-lg border border-white/15 bg-[#09090d] font-mono text-xs font-semibold text-zinc-200 hover:text-white flex items-center gap-2 cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4 text-indigo-400" />
-              <span>Switch to Interviewer to Schedule</span>
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>switch_to_interviewer()</span>
             </button>
           )}
         </motion.div>
@@ -557,14 +557,14 @@ function InterviewScheduleUI() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="text-center py-16 glass-card rounded-3xl border border-white/10 text-slate-400 space-y-3"
+              className="text-center py-16 surface-card rounded-xl text-zinc-400 space-y-3"
             >
-              <div className="w-12 h-12 rounded-2xl glass-surface border border-white/10 flex items-center justify-center text-slate-400 mx-auto">
-                <PencilIcon className="w-5 h-5 opacity-40" />
+              <div className="w-10 h-10 rounded-lg border border-white/10 bg-[#09090d] flex items-center justify-center text-zinc-500 mx-auto">
+                <PencilIcon className="w-4 h-4" />
               </div>
-              <p className="text-base font-semibold text-white">No interviews scheduled yet</p>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Click "Schedule Interview" above to book a new coding session with a candidate.
+              <p className="font-mono text-sm font-semibold text-zinc-100">No interviews scheduled yet</p>
+              <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                Click schedule_interview() above to book a new coding session with a candidate.
               </p>
             </motion.div>
           )}

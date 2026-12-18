@@ -28,7 +28,6 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
   const [scorecard, setScorecard] = useState<ExecutiveScorecardResponse | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Hydrate persisted scorecard from Convex (fallback to localStorage cache)
   useEffect(() => {
     if (savedScorecardDoc?.payload) {
       try {
@@ -51,19 +50,19 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
 
   if (interview === null) {
     return (
-      <div className="container max-w-2xl mx-auto py-16 px-4 text-center">
-        <div className="glass-card rounded-2xl p-8 border border-white/10 space-y-4">
-          <AlertCircle className="w-10 h-10 text-amber-400 mx-auto" />
-          <h1 className="text-xl font-bold text-white">Interview Not Found</h1>
-          <p className="text-xs text-slate-400">
+      <div className="container max-w-xl mx-auto py-16 px-4 text-center">
+        <div className="surface-card rounded-xl p-8 space-y-4">
+          <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
+          <h1 className="font-mono text-lg font-bold text-zinc-100">Interview Not Found</h1>
+          <p className="text-xs text-zinc-400">
             This interview record does not exist or may have been removed.
           </p>
           <button
             onClick={() => router.push("/dashboard")}
-            className="glass-btn-secondary px-4 py-2 rounded-xl text-xs text-slate-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 rounded-lg border border-white/15 bg-[#09090d] font-mono text-xs text-zinc-200 hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Dashboard</span>
+            <span>back_to_dashboard</span>
           </button>
         </div>
       </div>
@@ -109,65 +108,63 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
   };
 
   return (
-    <div className="container max-w-6xl mx-auto py-8 px-4 space-y-8 min-h-screen">
-      {/* TOP NAVIGATION */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="max-w-6xl mx-auto py-8 px-4 sm:px-6 space-y-6 min-h-screen">
+      <div className="flex flex-wrap items-center justify-between gap-3 font-mono">
         <button
           onClick={() => router.push("/dashboard")}
-          className="glass-btn-secondary px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 text-slate-300 hover:text-white cursor-pointer"
+          className="px-3.5 py-1.5 rounded-lg border border-white/10 hover:border-white/25 bg-[#0c0c10] text-xs flex items-center gap-1.5 text-zinc-300 hover:text-white cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Dashboard</span>
+          <span>back_to_dashboard</span>
         </button>
 
         <button
           onClick={handleGenerateScorecard}
           disabled={isGenerating}
-          className="glass-btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-500/25 disabled:opacity-50"
+          className="px-4 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50"
         >
           <Sparkles className={`w-3.5 h-3.5 ${isGenerating ? "animate-spin" : ""}`} />
-          <span>{isGenerating ? "Synthesizing Evaluation..." : "Generate AI Executive Scorecard"}</span>
+          <span>{isGenerating ? "synthesizing..." : "generate_scorecard()"}</span>
         </button>
       </div>
 
-      {/* SESSION OVERVIEW GLASS CARD */}
-      <div className="glass-card rounded-3xl p-6 sm:p-8 border border-white/10 relative overflow-hidden">
+      <div className="surface-card rounded-xl p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="glass-pill px-3 py-1 rounded-full text-xs font-semibold text-indigo-300">
-                Session Record · {candidateName}
-              </span>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                  interview.status === "completed"
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                    : "bg-indigo-500/20 text-indigo-300 border-indigo-500/30"
-                }`}
-              >
-                {interview.status.toUpperCase()}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="text-emerald-400">SESSION_RECORD // {candidateName}</span>
+              <span className="px-2 py-0.5 rounded border border-white/15 bg-white/[0.04] text-zinc-200 uppercase">
+                {interview.status}
               </span>
             </div>
-            <h1 className="text-3xl font-bold text-white tracking-tight">{interview.title}</h1>
+            <h1 className="font-mono text-2xl sm:text-3xl font-bold text-zinc-100 tracking-tight">
+              {interview.title}
+            </h1>
             {interview.description && (
-              <p className="text-sm text-slate-400 mt-1 max-w-2xl">{interview.description}</p>
+              <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl">
+                {interview.description}
+              </p>
             )}
           </div>
 
-          <div className="flex flex-col sm:items-end gap-1.5 text-xs text-slate-400 font-mono">
+          <div className="flex flex-col sm:items-end gap-1.5 text-xs text-zinc-400 font-mono">
             <div className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+              <Calendar className="w-3.5 h-3.5 text-zinc-500" />
               <span>{new Date(interview.startTime).toLocaleDateString()}</span>
             </div>
             <div className="flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{new Date(interview.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+              <span>
+                {new Date(interview.startTime).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* EXECUTIVE SCORECARD */}
       {scorecard && (
         <ExecutiveScorecardView
           scorecard={scorecard}
@@ -176,9 +173,10 @@ export default function InterviewPage({ params }: { params: { id: string } }) {
         />
       )}
 
-      {/* COMMENTS & INTERVIEWER RUBRIC NOTES */}
-      <div className="glass-card rounded-3xl p-6 sm:p-8 border border-white/10">
-        <h2 className="text-xl font-bold text-white mb-6">Interviewer Notes & Team Voting</h2>
+      <div className="surface-card rounded-xl p-6 sm:p-8">
+        <h2 className="font-mono text-base font-bold text-zinc-100 mb-5">
+          Interviewer Notes & Team Voting
+        </h2>
         <InterviewComments interviewId={interview._id} status={interview.status} />
       </div>
     </div>

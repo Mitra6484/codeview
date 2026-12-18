@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { Video, Link2, Sparkles, ArrowRight } from "lucide-react";
+import { Video, Link2, ArrowRight } from "lucide-react";
 import useMeetingActions from "@/hooks/useMeetingActions";
 
 interface MeetingModalProps {
@@ -17,7 +17,6 @@ function MeetingModal({ isOpen, onClose, title, isJoinMeeting }: MeetingModalPro
 
   const handleStart = () => {
     if (isJoinMeeting) {
-      // if it's a full URL extract meeting ID
       const meetingId = meetingUrl.trim().split("/").pop();
       if (meetingId) joinMeeting(meetingId);
     } else {
@@ -30,19 +29,19 @@ function MeetingModal({ isOpen, onClose, title, isJoinMeeting }: MeetingModalPro
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="glass-modal sm:max-w-[440px] text-white rounded-3xl p-6 sm:p-7 shadow-[0_20px_60px_-15px_rgba(99,102,241,0.3)]">
+      <DialogContent className="bg-[#0c0c10] border border-white/12 sm:max-w-[440px] text-zinc-100 rounded-xl p-6 shadow-2xl">
         <DialogHeader className="space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-400 shadow-[0_0_20px_rgba(99,102,241,0.25)]">
-            {isJoinMeeting ? <Link2 className="w-6 h-6" /> : <Video className="w-6 h-6" />}
+          <div className="w-10 h-10 rounded-lg bg-white/[0.04] border border-white/10 flex items-center justify-center text-emerald-400">
+            {isJoinMeeting ? <Link2 className="w-5 h-5" /> : <Video className="w-5 h-5" />}
           </div>
           <div>
-            <DialogTitle className="text-xl font-bold text-white tracking-tight">
+            <DialogTitle className="font-mono text-lg font-bold text-zinc-100 tracking-tight">
               {title}
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-400 mt-1">
+            <DialogDescription className="text-xs text-zinc-400 mt-1">
               {isJoinMeeting
-                ? "Enter the meeting link or ID provided by your interviewer."
-                : "Initialize a high-definition real-time coding room with synchronized IDE and co-pilot."}
+                ? "Paste the meeting URL or room ID provided by your interviewer."
+                : "Spin up an encrypted WebRTC coding room with live Monaco editor and co-pilot."}
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -50,33 +49,33 @@ function MeetingModal({ isOpen, onClose, title, isJoinMeeting }: MeetingModalPro
         <div className="space-y-4 pt-2">
           {isJoinMeeting && (
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300">Meeting Link or Room ID</label>
+              <label htmlFor="meeting-room-input" className="font-mono text-[11px] text-zinc-400 block">
+                room_id_or_url
+              </label>
               <Input
-                placeholder="https://.../meeting/xyz or room ID"
+                id="meeting-room-input"
+                placeholder="https://.../meeting/xyz or room_id"
                 value={meetingUrl}
                 onChange={(e) => setMeetingUrl(e.target.value)}
-                className="glass-input h-11 px-3.5 rounded-xl bg-slate-900/80 border-white/10 text-white placeholder:text-slate-500 text-xs font-mono"
+                className="h-10 px-3 rounded-lg bg-[#09090d] border-white/10 text-zinc-100 placeholder:text-zinc-600 text-xs font-mono"
                 autoFocus
               />
-              <p className="text-[11px] text-slate-400">
-                Tip: You can paste either the full URL or just the ID.
-              </p>
             </div>
           )}
 
-          <div className="flex justify-end gap-2.5 pt-3 border-t border-white/10">
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-white/[0.08] font-mono">
             <button
               onClick={onClose}
-              className="glass-btn-secondary px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-white/10 hover:border-white/25 bg-[#101016] text-xs text-zinc-300 hover:text-white cursor-pointer"
             >
-              Cancel
+              cancel
             </button>
             <button
               onClick={handleStart}
               disabled={isJoinMeeting && !meetingUrl.trim()}
-              className="glass-btn-primary px-5 py-2 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-lg shadow-indigo-500/25"
+              className="px-4 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >
-              <span>{isJoinMeeting ? "Join Live Session" : "Start Instant Call"}</span>
+              <span>{isJoinMeeting ? "join_room()" : "start_call()"}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
