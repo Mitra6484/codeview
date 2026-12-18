@@ -89,13 +89,15 @@ export interface VoiceTurnResponse extends z.output<typeof VoiceTurnOutputSchema
 export async function processVoiceInterviewTurn(
   rawInput: VoiceTurnInput
 ): Promise<VoiceTurnResponse> {
-  const input = VoiceTurnInputSchema.parse(rawInput);
   const persona =
-    AURA_PERSONAS[input.personaId || "bar-raiser"] || AURA_PERSONAS["bar-raiser"];
-  const currentPhase: InterviewPhase = input.phase || "approach";
-  const hintsUsed = input.hintsUsed ?? 0;
+    AURA_PERSONAS[rawInput?.personaId || "bar-raiser"] || AURA_PERSONAS["bar-raiser"];
+  const fallbackPhase: InterviewPhase = rawInput?.phase || "approach";
 
   try {
+    const input = VoiceTurnInputSchema.parse(rawInput);
+    const currentPhase: InterviewPhase = input.phase || "approach";
+    const hintsUsed = input.hintsUsed ?? 0;
+
     const { userId } = await requireAiAuth();
     checkRateLimit(userId, "voice-turn", 40, 60_000);
 
@@ -182,7 +184,8 @@ Respond as ${persona.name} in valid JSON.`;
         messages: multiTurnMessages,
         temperature: 0.45,
         maxTokens: 550,
-        timeoutMs: 11_000,
+        timeoutMs: 4_500,
+        totalBudgetMs: 7_500,
       },
       VoiceTurnOutputSchema
     );
@@ -200,14 +203,14 @@ Respond as ${persona.name} in valid JSON.`;
     };
   } catch (error: any) {
     console.warn("Aura live turn degraded fallback:", error?.message || error);
-    const isStuck = /don't know|not sure|stuck|help|confused/i.test(input.userSpeech);
+    const isStuck = /don't know|not sure|stuck|help|confused/i.test(rawInput?.userSpeech || "");
     return {
       spokenResponse: isStuck
         ? "No worries at all. Let's simplify it first—if you only had to get a correct answer without worrying about speed, how would you brute-force this?"
         : "Got it. Walk me through the exact invariant you're relying on there, and what happens on an empty or duplicate input.",
       thoughtSummary: "Degraded local fallback (AI provider timed out or unavailable).",
       emotion: isStuck ? "empathetic" : "curious",
-      stage: currentPhase,
+      stage: fallbackPhase,
       hintTierUsed: isStuck ? 1 : 0,
       modelUsed: "local-degraded-fallback",
       isDegraded: true,
