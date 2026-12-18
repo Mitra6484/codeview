@@ -218,7 +218,7 @@ function DashboardView() {
                   AI Voice Mock (Aura)
                 </h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">
-                  Run spoken coding rounds with 4 interviewer personas, code diffs, and live execution feedback.
+                  Run spoken coding rounds with Aura, live code diffs, and real-time execution feedback.
                 </p>
               </div>
             </button>

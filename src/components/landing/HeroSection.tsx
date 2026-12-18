@@ -79,9 +79,9 @@ export default function HeroSection() {
         <div className="grid grid-cols-2 md:grid-cols-4 border border-white/[0.08] rounded-xl bg-[#0c0c10] divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
           {[
             {
-              key: "PERSONAS",
-              value: "04",
-              desc: "Aura · Alex · Elena · Kai",
+              key: "VOICE_AI",
+              value: "AURA",
+              desc: "Gemini 3.1 Flash Lite",
             },
             {
               key: "SANDBOX",

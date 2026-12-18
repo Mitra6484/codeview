@@ -12,7 +12,6 @@ import {
   VolumeX,
   Play,
   RotateCcw,
-  Sparkles,
   ArrowLeft,
   CheckCircle2,
   AlertCircle,
@@ -27,8 +26,6 @@ import {
   ShieldCheck,
   Send,
   CornerDownLeft,
-  HeartHandshake,
-  Layers,
   Zap,
   Sliders,
   ChevronDown,
@@ -44,7 +41,7 @@ import type {
   VoiceTurnResponse,
   MockSessionEvaluationResponse,
 } from "@/actions/ai/voice-mock-agent";
-import { AURA_PERSONAS, AuraPersonaId, InterviewPhase } from "@/constants/personas";
+import { AURA_PERSONAS, InterviewPhase } from "@/constants/personas";
 import { executeCode } from "@/actions/execute-code";
 import type { ExecuteCodeResult } from "@/actions/execute-code";
 import LoaderUI from "@/components/LoaderUI";
@@ -72,9 +69,8 @@ export default function MockInterviewPage() {
   const [language, setLanguage] = useState<"javascript" | "python" | "java">("python");
   const [code, setCode] = useState<string>("");
 
-  // AI Interviewer Persona State
-  const [selectedPersonaId, setSelectedPersonaId] = useState<AuraPersonaId>("bar-raiser");
-  const activePersona = AURA_PERSONAS[selectedPersonaId] || AURA_PERSONAS["bar-raiser"];
+  // AI Interviewer Config (Aura)
+  const activePersona = AURA_PERSONAS.aura;
 
   // Code Execution State
   const [isExecuting, setIsExecuting] = useState(false);
@@ -188,23 +184,6 @@ export default function MockInterviewPage() {
     startListening();
   }, [activePersona, selectedQuestion.title, speak, startListening]);
 
-  // Handle switching interviewer persona
-  const handleSelectPersona = (id: AuraPersonaId) => {
-    setSelectedPersonaId(id);
-    const p = AURA_PERSONAS[id];
-    toast.success(`Interviewer switched to ${p.name} (${p.title})`);
-    const welcome = p.greeting(selectedQuestion.title);
-    setConversationHistory((prev) => [
-      ...prev,
-      {
-        role: "model",
-        text: welcome,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ]);
-    speak(welcome, "encouraging", p.voiceProfile);
-  };
-
   // Handle question change
   useEffect(() => {
     if (currentQuestionIdRef.current !== selectedQuestion.id) {
@@ -280,7 +259,7 @@ export default function MockInterviewPage() {
         questionTitle: selectedQuestion.title,
         questionDescription: selectedQuestion.description,
         history: updatedHistory.map((h) => ({ role: h.role, text: h.text })),
-        personaId: selectedPersonaId,
+        personaId: "aura",
         phase: interviewPhase,
         hintsUsed,
         lastExecutionOutput: execForTurn
@@ -368,7 +347,7 @@ export default function MockInterviewPage() {
       });
       setSessionScorecard(result);
       saveMockSession({
-        personaId: selectedPersonaId,
+        personaId: "aura",
         questionTitle: selectedQuestion.title,
         language,
         overallScore: result.overallScore,
@@ -435,15 +414,7 @@ export default function MockInterviewPage() {
                 : "bg-slate-500"
             }`}
           />
-          {selectedPersonaId === "mentor" ? (
-            <HeartHandshake className="w-3.5 h-3.5 text-emerald-400" />
-          ) : selectedPersonaId === "architect" ? (
-            <Layers className="w-3.5 h-3.5 text-cyan-400" />
-          ) : selectedPersonaId === "speed-coder" ? (
-            <Zap className="w-3.5 h-3.5 text-amber-400" />
-          ) : (
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-          )}
+          <Zap className="w-3.5 h-3.5 text-amber-400" />
           <span className="font-semibold text-white">{activePersona.name}</span>
           <span className="text-white/20">•</span>
           <span className="text-[11px] text-slate-400 font-mono hidden lg:inline">{activePersona.badge}</span>
@@ -591,62 +562,19 @@ export default function MockInterviewPage() {
         <div className="lg:col-span-5 flex flex-col bg-slate-950/80">
           {/* AI VOICE AVATAR & SOUND WAVE VISUALIZER */}
           <div className="p-5 border-b border-white/10 glass-card m-3 rounded-2xl relative overflow-hidden flex flex-col items-center text-center">
-            {/* Ambient Background Glow matching persona */}
+            {/* Ambient Background Glow */}
             <div
               className={`absolute inset-0 bg-gradient-to-b ${
-                selectedPersonaId === "mentor"
-                  ? isSpeaking ? "from-emerald-500/25 to-transparent" : "from-emerald-500/10 to-transparent"
-                  : selectedPersonaId === "architect"
-                  ? isSpeaking ? "from-cyan-500/25 to-transparent" : "from-cyan-500/10 to-transparent"
-                  : selectedPersonaId === "speed-coder"
-                  ? isSpeaking ? "from-amber-500/25 to-transparent" : "from-amber-500/10 to-transparent"
-                  : isSpeaking ? "from-indigo-500/25 to-transparent" : "from-indigo-500/10 to-transparent"
+                isSpeaking ? "from-amber-500/20 to-transparent" : "from-amber-500/5 to-transparent"
               } transition-all duration-500 pointer-events-none`}
             />
 
-            {/* PERSONA SELECTOR SEGMENTED BAR */}
-            <div className="w-full mb-4 p-1 rounded-xl bg-white/[0.04] border border-white/10 grid grid-cols-4 gap-1 text-[11px] font-medium z-10">
-              {(Object.keys(AURA_PERSONAS) as AuraPersonaId[]).map((pid) => {
-                const p = AURA_PERSONAS[pid];
-                const isSelected = selectedPersonaId === pid;
-                return (
-                  <button
-                    key={pid}
-                    type="button"
-                    onClick={() => handleSelectPersona(pid)}
-                    className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      isSelected
-                        ? pid === "mentor"
-                          ? "bg-emerald-600 text-white font-semibold shadow-md shadow-emerald-500/25"
-                          : pid === "architect"
-                          ? "bg-cyan-600 text-white font-semibold shadow-md shadow-cyan-500/25"
-                          : pid === "speed-coder"
-                          ? "bg-amber-600 text-white font-semibold shadow-md shadow-amber-500/25"
-                          : "bg-indigo-600 text-white font-semibold shadow-md shadow-indigo-500/25"
-                        : "text-slate-400 hover:text-slate-200 hover:bg-white/5"
-                    }`}
-                  >
-                    {pid === "mentor" ? (
-                      <HeartHandshake className="w-3 h-3" />
-                    ) : pid === "architect" ? (
-                      <Layers className="w-3 h-3" />
-                    ) : pid === "speed-coder" ? (
-                      <Zap className="w-3 h-3" />
-                    ) : (
-                      <Sparkles className="w-3 h-3" />
-                    )}
-                    <span className="truncate">{p.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-
             {/* Glowing Avatar Orb with Equalizer Bars */}
-            <div className="relative mb-3 z-10">
+            <div className="relative mb-3 z-10 mt-1">
               <div
                 className={`w-20 h-20 rounded-full flex items-center justify-center border transition-all duration-300 relative ${
                   isSpeaking
-                    ? "bg-indigo-500/25 border-indigo-400 shadow-[0_0_40px_rgba(99,102,241,0.5)] scale-105"
+                    ? "bg-amber-500/20 border-amber-400 shadow-[0_0_40px_rgba(245,158,11,0.4)] scale-105"
                     : isListening
                     ? "bg-emerald-500/25 border-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.4)] scale-100"
                     : "bg-white/5 border-white/10"
@@ -654,34 +582,14 @@ export default function MockInterviewPage() {
               >
                 {/* Orbiting ring */}
                 <div className={`absolute inset-[-6px] rounded-full border border-dashed ${
-                  isSpeaking ? "border-indigo-400/60 animate-spin" : isListening ? "border-emerald-400/60 animate-spin" : "border-white/10"
+                  isSpeaking ? "border-amber-400/60 animate-spin" : isListening ? "border-emerald-400/60 animate-spin" : "border-white/10"
                 }`} style={{ animationDuration: "12s" }} />
 
-                {selectedPersonaId === "mentor" ? (
-                  <HeartHandshake
-                    className={`w-9 h-9 transition-colors ${
-                      isSpeaking ? "text-emerald-300" : isListening ? "text-emerald-400" : "text-slate-300"
-                    }`}
-                  />
-                ) : selectedPersonaId === "architect" ? (
-                  <Layers
-                    className={`w-9 h-9 transition-colors ${
-                      isSpeaking ? "text-cyan-300" : isListening ? "text-cyan-400" : "text-slate-300"
-                    }`}
-                  />
-                ) : selectedPersonaId === "speed-coder" ? (
-                  <Zap
-                    className={`w-9 h-9 transition-colors ${
-                      isSpeaking ? "text-amber-300" : isListening ? "text-amber-400" : "text-slate-300"
-                    }`}
-                  />
-                ) : (
-                  <Sparkles
-                    className={`w-9 h-9 transition-colors ${
-                      isSpeaking ? "text-indigo-300" : isListening ? "text-indigo-400" : "text-slate-300"
-                    }`}
-                  />
-                )}
+                <Zap
+                  className={`w-9 h-9 transition-colors ${
+                    isSpeaking ? "text-amber-300" : isListening ? "text-emerald-400" : "text-slate-300"
+                  }`}
+                />
               </div>
 
               {/* Pulsing Audio Frequency Waves */}

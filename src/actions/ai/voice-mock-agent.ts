@@ -33,7 +33,7 @@ const VoiceTurnInputSchema = z.object({
       })
     )
     .max(60),
-  personaId: z.enum(["bar-raiser", "mentor", "architect", "speed-coder"]).optional(),
+  personaId: z.string().optional(),
   phase: z
     .enum(["clarify", "approach", "complexity", "coding", "dry_run", "optimize", "wrap_up"])
     .optional(),
@@ -89,8 +89,7 @@ export interface VoiceTurnResponse extends z.output<typeof VoiceTurnOutputSchema
 export async function processVoiceInterviewTurn(
   rawInput: VoiceTurnInput
 ): Promise<VoiceTurnResponse> {
-  const persona =
-    AURA_PERSONAS[rawInput?.personaId || "bar-raiser"] || AURA_PERSONAS["bar-raiser"];
+  const persona = AURA_PERSONAS.aura;
   const fallbackPhase: InterviewPhase = rawInput?.phase || "approach";
 
   try {

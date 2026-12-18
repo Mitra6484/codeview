@@ -1,49 +1,49 @@
 "use client";
 
 import { SignUpButton } from "@clerk/nextjs";
-import { ArrowRight, Mic, HeartHandshake, Layers, Zap, Sparkles, Terminal, Workflow, Award } from "lucide-react";
+import { ArrowRight, Mic, Zap, Terminal, Workflow, Award, Code2, Lightbulb } from "lucide-react";
 
 export default function AgentsShowcase() {
-  const personas = [
+  const auraCapabilities = [
     {
       index: "01",
-      name: "Aura",
-      role: "Principal Bar Raiser",
-      badge: "FAANG_L7",
-      icon: Sparkles,
-      focus: "Asymptotic optimality, loop invariants, duplicate and null edge-case scrutiny.",
+      name: "Natural Pacing",
+      role: "Acoustic Prosody",
+      badge: "VOICE_ENGINE",
+      icon: Zap,
+      focus: "Upbeat, crisp cadence tuned with sentence pauses and natural conversational turn-taking.",
       sample:
-        '"That inner lookup makes it O of N squared. What invariant lets you turn it into a single pass?"',
+        '"Classic sliding window pattern. Get a clean pass running first, then tighten memory."',
     },
     {
       index: "02",
-      name: "Alex",
-      role: "Staff Mentor",
-      badge: "SOCRATIC",
-      icon: HeartHandshake,
-      focus: "Calm, incremental nudges when candidates get stuck—guiding without giving away code.",
+      name: "Live Code Diffs",
+      role: "AST & Line Context",
+      badge: "CODE_AWARE",
+      icon: Code2,
+      focus: "Inspects every edit between turns to catch off-by-one bugs, complexity regressions, and edge cases.",
       sample:
-        '"Take a second—no rush. Let\'s trace what happens on a two-element array first."',
+        '"Right—watch that inner loop on line 14. Look at what happens on a duplicate key."',
     },
     {
       index: "03",
-      name: "Elena",
-      role: "Systems Architect",
-      badge: "PROD_SCALE",
-      icon: Layers,
-      focus: "Memory allocations, API contracts, concurrency safety, and throughput limits.",
+      name: "Execution Loop",
+      role: "Sandbox Telemetry",
+      badge: "PISTON_SYNC",
+      icon: Terminal,
+      focus: "Reads real stdout, runtime tracebacks, and test assertions automatically when you hit Run Code.",
       sample:
-        '"Clean helper boundaries. Under 100k concurrent writes, where does contention land first?"',
+        '"Clean pass on the base tests. Let\'s dry-run an empty array before wrapping up."',
     },
     {
       index: "04",
-      name: "Kai",
-      role: "Speed-Run Coach",
-      badge: "EXECUTION",
-      icon: Zap,
-      focus: "Rapid pattern matching, boundary dry-runs, and refactoring working code cleanly.",
+      name: "Graduated Hints",
+      role: "3-Tier Socratic",
+      badge: "STATE_MACHINE",
+      icon: Lightbulb,
+      focus: "Steers you from clarification through dry-run and optimization without spoiling the solution.",
       sample:
-        '"Classic monotonic stack pattern. Get a clean pass running first, then tighten memory."',
+        '"No stress—pick the simplest data structure to get a passing baseline first. What jumps out?"',
     },
   ];
 
@@ -56,7 +56,7 @@ export default function AgentsShowcase() {
       points: [
         "Tracks phase progression from clarification to optimization",
         "Reads live code diffs and real sandbox stdout/stderr",
-        "Persona-matched voices with Web Audio barge-in detection",
+        "Calibrated voice synthesis with uninterrupted microphone turn-taking",
       ],
     },
     {
@@ -96,34 +96,34 @@ export default function AgentsShowcase() {
 
   return (
     <div className="divide-y divide-white/[0.08]">
-      {/* Section 1: Aura Personas */}
+      {/* Section 1: Aura Voice AI */}
       <section id="aura-spotlight" className="py-20 px-4 sm:px-6 lg:px-8 scroll-mt-20">
         <div className="max-w-7xl mx-auto space-y-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="space-y-2 text-left">
-              <div className="font-mono text-xs text-emerald-400">02 // INTERVIEWER_PERSONAS</div>
+              <div className="font-mono text-xs text-emerald-400">02 // AURA_VOICE_AI</div>
               <h2 className="font-mono text-2xl sm:text-4xl font-bold text-zinc-100 tracking-tight">
-                Four calibrated voice personas.
+                One calibrated voice coach.
               </h2>
             </div>
             <p className="text-sm text-zinc-400 max-w-md text-left">
-              Each persona runs with distinct prompting constraints, cadence, and voice profiles—backed by real code diffs and execution output.
+              Aura runs with crisp spoken cadence, strict prompting constraints, and real-time awareness of your code diffs and execution output.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {personas.map((p) => {
-              const Icon = p.icon;
+            {auraCapabilities.map((cap) => {
+              const Icon = cap.icon;
               return (
                 <div
-                  key={p.index}
+                  key={cap.index}
                   className="surface-card rounded-xl p-5 flex flex-col justify-between gap-5 text-left"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between font-mono text-[11px]">
-                      <span className="text-zinc-500">{p.index}</span>
+                      <span className="text-zinc-500">{cap.index}</span>
                       <span className="px-2 py-0.5 rounded border border-white/10 text-zinc-300 bg-white/[0.02]">
-                        {p.badge}
+                        {cap.badge}
                       </span>
                     </div>
 
@@ -132,16 +132,16 @@ export default function AgentsShowcase() {
                         <Icon className="w-4 h-4" />
                       </div>
                       <div>
-                        <h3 className="font-mono text-base font-bold text-zinc-100">{p.name}</h3>
-                        <p className="text-xs text-zinc-400">{p.role}</p>
+                        <h3 className="font-mono text-base font-bold text-zinc-100">{cap.name}</h3>
+                        <p className="text-xs text-zinc-400">{cap.role}</p>
                       </div>
                     </div>
 
-                    <p className="text-xs text-zinc-400 leading-relaxed">{p.focus}</p>
+                    <p className="text-xs text-zinc-400 leading-relaxed">{cap.focus}</p>
                   </div>
 
                   <div className="pt-3 border-t border-white/[0.06] font-mono text-[11px] text-zinc-300 leading-relaxed">
-                    {p.sample}
+                    {cap.sample}
                   </div>
                 </div>
               );

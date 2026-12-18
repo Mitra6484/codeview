@@ -19,7 +19,6 @@ export default function IdePreviewMockup() {
   const [selectedLang, setSelectedLang] = useState<"python" | "javascript" | "java">("python");
   const [simQps, setSimQps] = useState<number>(250000);
   const [redisFault, setRedisFault] = useState<boolean>(false);
-  const [selectedPersona, setSelectedPersona] = useState<"aura" | "alex" | "elena" | "kai">("aura");
 
   const codeSamples = {
     python: [
@@ -85,35 +84,7 @@ export default function IdePreviewMockup() {
     ],
   };
 
-  const personaSamples = {
-    aura: {
-      name: "Aura",
-      badge: "BAR_RAISER",
-      quote:
-        "Gotcha—OrderedDict keeps get and put in O of one. What happens if capacity is set to zero on initialization?",
-    },
-    alex: {
-      name: "Alex",
-      badge: "MENTOR",
-      quote:
-        "Nice direction so far. Take your time tracing move_to_end—how does eviction order change when updating an existing key?",
-    },
-    elena: {
-      name: "Elena",
-      badge: "ARCHITECT",
-      quote:
-        "Clean interface. In a multi-threaded cache service, where would lock contention happen first on move_to_end?",
-    },
-    kai: {
-      name: "Kai",
-      badge: "SPEED_COACH",
-      quote:
-        "Solid O(1) invariant! Let's dry-run capacity=2 with two puts, a get, and an eviction before hitting Run.",
-    },
-  };
-
   const activeLines = codeSamples[selectedLang];
-  const currentPersona = personaSamples[selectedPersona];
   const dbLoad = redisFault
     ? Math.min(99, Math.round(52 + simQps / 10000))
     : Math.min(82, Math.round(16 + simQps / 8500));
@@ -236,35 +207,27 @@ export default function IdePreviewMockup() {
         {activeMode === "aura" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[380px] text-left">
             <div className="lg:col-span-5 p-5 border-b lg:border-b-0 lg:border-r border-white/[0.08] space-y-4">
-              <div className="font-mono text-[11px] text-zinc-500">SELECT_PERSONA</div>
-              <div className="grid grid-cols-2 gap-2">
-                {(Object.keys(personaSamples) as Array<keyof typeof personaSamples>).map((key) => {
-                  const p = personaSamples[key];
-                  return (
-                    <button
-                      key={key}
-                      onClick={() => setSelectedPersona(key)}
-                      className={`p-3 rounded-lg border text-left font-mono cursor-pointer transition-colors ${
-                        selectedPersona === key
-                          ? "border-white/30 bg-white/[0.06] text-zinc-100"
-                          : "border-white/[0.07] bg-[#09090d] text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      <div className="text-xs font-bold">{p.name}</div>
-                      <div className="text-[10px] text-zinc-500 mt-0.5">{p.badge}</div>
-                    </button>
-                  );
-                })}
+              <div className="font-mono text-[11px] text-zinc-500">AURA_PROFILE</div>
+              <div className="p-3.5 rounded-lg border border-white/20 bg-white/[0.04] font-mono space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-zinc-100">Aura</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                    VOICE_COACH
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Upbeat, crisp, execution-focused AI coding interviewer.
+                </p>
               </div>
 
-              <div className="p-3 rounded-lg border border-white/[0.08] bg-[#09090d] font-mono text-[11px] space-y-1 text-zinc-400">
+              <div className="p-3 rounded-lg border border-white/[0.08] bg-[#09090d] font-mono text-[11px] space-y-1.5 text-zinc-400">
                 <div className="flex justify-between">
                   <span>PHASE</span>
                   <span className="text-zinc-200">dry_run</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>BARGE_IN</span>
-                  <span className="text-emerald-400">analyser_vad</span>
+                  <span>CADENCE</span>
+                  <span className="text-emerald-400">1.01x · crisp</span>
                 </div>
                 <div className="flex justify-between">
                   <span>HINT_BUDGET</span>
@@ -278,14 +241,14 @@ export default function IdePreviewMockup() {
                 <div className="flex items-center justify-between font-mono text-xs">
                   <span className="text-emerald-400 flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span>{currentPersona.name.toLowerCase()} :: speaking</span>
+                    <span>aura :: speaking</span>
                   </span>
-                  <span className="text-zinc-500">{currentPersona.badge}</span>
+                  <span className="text-zinc-500">VOICE_AI</span>
                 </div>
 
                 <div className="p-5 rounded-xl border border-white/10 bg-[#0e0e13]">
                   <p className="font-mono text-sm sm:text-base text-zinc-100 leading-relaxed">
-                    &ldquo;{currentPersona.quote}&rdquo;
+                    &ldquo;Solid O(1) invariant! Let&apos;s dry-run capacity=2 with two puts, a get, and an eviction before hitting Run.&rdquo;
                   </p>
                 </div>
               </div>
